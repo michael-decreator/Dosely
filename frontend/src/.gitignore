@@ -1,0 +1,33 @@
+
+# Dosely
+
+An offline-first business management application.
+
+## Project Objectives
+
+- Ordinary retail inventory management
+- Employee management
+- Transaction tracking
+- Expense management
+- Profit and loss tracking
+- Activity logging
+- Business analytics
+- Local and cloud database synchronization
+
+## Technology Stack
+
+- React
+- Vite
+- Node.js
+- Express.js
+- SQLite
+- Supabase
+
+## Development Status
+
+Phase 1: Application Foundation
+
+## Local Development
+
+Frontend: http://localhost:5173
+Backend: http://127.0.0.1:4000
