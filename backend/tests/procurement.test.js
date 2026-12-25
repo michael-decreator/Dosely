@@ -1,0 +1,111 @@
+const {test}=require("node:test"),assert=require("node:assert/strict"),{DatabaseSync}=require("node:sqlite"),{randomUUID}=require("node:crypto");
+const fs=require("node:fs"),path=require("node:path");
+const procurement=require("../services/procurement"),catalogue=require("../services/catalogue"),business=require("../services/business");
+const today=()=>new Date().toISOString().slice(0,10);
+const future=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+function fixture(t){
+ const db=new DatabaseSync(":memory:");t.after(()=>db.close());
+ db.exec("PRAGMA foreign_keys=ON; CREATE TABLE app_metadata(key TEXT PRIMARY KEY,value TEXT); INSERT INTO app_metadata VALUES('schema_version','1');");
+ const dir=path.join(__dirname,"../migrations");for(const n of fs.readdirSync(dir).filter(x=>x.endsWith(".sql")).sort())db.exec(fs.readFileSync(path.join(dir,n),"utf8"));
+ const create=(w,role,id)=>{db.prepare("INSERT OR IGNORE INTO workspaces(id,name) VALUES(?,?)").run(w,w);db.prepare("INSERT INTO users(id,email,full_name,password_hash) VALUES(?,?,?,?)").run(id,id+"@example.test",role,"fixture");db.prepare("INSERT INTO memberships(id,workspace_id,user_id,employee_id,role,last_online_verified_at) VALUES(?,?,?,?,?,?)").run("m"+id,w,id,id,role,Date.now());return {workspace:{id:w},user:{id,role,fullName:role,employeeId:id},membershipId:"m"+id};};
+ const owner=create("w1","owner","u1"),manager=create("w1","manager","u2"),staff=create("w1","staff","u3"),other=create("w2","owner","u4");
+ const supplier=procurement.saveSupplier(db,owner,{name:"Local wholesaler",reason:"Create supplier"}).supplier;
+ const category=catalogue.category(db,owner,{name:"Pharmacy",reason:"Initial category"}).categories[0];
+ const item=catalogue.createItem(db,owner,{productName:"Paracetamol",categoryId:category.id,variant:"500mg",cost:"5",markup:"25",pricingMode:"auto",openingQuantity:10,expiryPolicy:"dated",expiryDate:future(20),lowStockThreshold:5,reason:"Opening stock"}).items[0];
+ const line={itemId:item.id,version:item.version,quantity:30,unitCost:"6",expiryPolicy:"dated",expiryDate:future(60)};
+ const purchase=(extra={})=>({requestId:randomUUID(),supplierId:supplier.id,reference:"INV-001",invoiceDate:today(),dueDate:future(30),confirmed:true,lines:[line],...extra});
+ const payment=(extra={})=>({requestId:randomUUID(),amount:"50",method:"Cash",paymentDate:today(),confirmed:true,...extra});
+ return {db,owner,manager,staff,other,supplier,item,line,purchase,payment};
+}
+test("supplier creation, editing, archival, audit and cross-workspace access",t=>{
+ const f=fixture(t);assert.equal(procurement.suppliers(f.db,f.owner).count,1);assert.equal(procurement.suppliers(f.db,f.other).count,0);assert.throws(()=>procurement.suppliers(f.db,f.staff),{status:403});
+ assert.throws(()=>procurement.supplierDetails(f.db,f.other,f.supplier.id),{status:404});
+ assert.throws(()=>procurement.saveSupplier(f.db,f.manager,{name:"local WHOLESALER",reason:"Duplicate"}),{status:409});
+ const saved=procurement.saveSupplier(f.db,f.manager,{name:"Local wholesaler",phone:"0200000000",archived:1,version:0,reason:"No longer active"},f.supplier.id).supplier;
+ assert.equal(saved.archived,1);assert.equal(procurement.suppliers(f.db,f.owner).count,0);
+ assert.equal(procurement.suppliers(f.db,f.owner,{status:"archived"}).count,1);
+ assert.equal(procurement.supplierDetails(f.db,f.owner,saved.id).events[0].actor_name,"manager");
+ assert.throws(()=>procurement.saveSupplier(f.db,f.owner,{name:"Local wholesaler",archived:0,version:0,reason:"Incorrect version"},saved.id),{status:409});
+ assert.throws(()=>procurement.receive(f.db,f.owner,f.purchase()),{status:409});
+});
+test("receive invoice, preserve old expiry, separate new expiry and historic costs, idempotent retry",t=>{
+ const f=fixture(t);const b=f.purchase({lines:[f.line,{...f.line,quantity:5,unitCost:"7",expiryDate:future(90)}]});
+ const r=procurement.receive(f.db,f.manager,b);assert.equal(r.invoice.total_minor,21500);assert.equal(r.invoice.balance_minor,21500);assert.equal(r.invoice.actor_name,"manager");
+ const i=catalogue.list(f.db,f.owner).items[0];assert.equal(i.available,45);assert.deepEqual(i.batches.map(x=>x.quantity),[10,30,5]);assert.deepEqual(i.batches.map(x=>x.unit_cost_minor),[500,600,700]);
+ assert.equal(procurement.receive(f.db,f.manager,b).invoice.id,r.invoice.id);assert.equal(catalogue.list(f.db,f.owner).items[0].available,45);
+ assert.throws(()=>procurement.receive(f.db,f.manager,{...b,notes:"Changed"}),{status:409});
+ assert.equal(procurement.purchases(f.db,f.owner,{search:"Paracetamol",status:"unpaid"}).count,1);assert.equal(procurement.purchases(f.db,f.owner,{status:"paid"}).count,0);
+ assert.equal(procurement.suppliers(f.db,f.owner).totals.balance,21500);
+ assert.equal(catalogue.itemHistory(f.db,f.owner,i.id).events.filter(x=>x.action==="stock_receipt").length,2);
+ // Earliest-expiry sale consumes original 10 units first, then the exact supplier receipt cost.
+ const plan=catalogue.pickPlan(f.db,f.staff,i.id,12);
+ const sale=business.checkout(f.db,f.staff,{requestId:randomUUID(),checkoutVersion:2,confirmed:true,payment:"Card",lines:[{itemId:i.id,quantity:12,version:plan.item.version,unitPriceMinor:plan.item.price_minor,picks:plan.picks.map(p=>({id:p.id,quantity:p.quantity,expiryDate:p.expiry_date}))}]});
+ assert.equal(business.invoice(f.db,f.owner,sale.sale.id).sale.cost_minor,6200);
+});
+test("invalid second expiry, invalid payment and stale data leave no invoice or stock change",t=>{
+ const f=fixture(t);
+ assert.throws(()=>procurement.receive(f.db,f.owner,f.purchase({lines:[f.line,{...f.line,expiryDate:today()}]})),{status:409});
+ assert.equal(catalogue.list(f.db,f.owner).items[0].available,10);
+ assert.throws(()=>procurement.receive(f.db,f.owner,f.purchase({payment:f.payment({amount:"1000"})})),{status:409});
+ assert.throws(()=>procurement.receive(f.db,f.owner,f.purchase({lines:[{...f.line,version:99}]})),{status:409});
+ assert.equal(procurement.purchases(f.db,f.owner).count,0);assert.equal(catalogue.list(f.db,f.owner).items[0].batches.length,1);
+ assert.throws(()=>procurement.receive(f.db,f.other,f.purchase()),{status:404});
+ assert.throws(()=>procurement.receive(f.db,f.staff,f.purchase()),{status:403});
+});
+test("invoice uniqueness, initial payment and later payments, no double charge or overpayment",t=>{
+ const f=fixture(t);const b=f.purchase({payment:f.payment()});const r=procurement.receive(f.db,f.owner,b);
+ assert.equal(r.invoice.total_minor,18000);assert.equal(r.invoice.paid_minor,5000);assert.equal(r.invoice.balance_minor,13000);
+ assert.throws(()=>procurement.receive(f.db,f.owner,{...b,requestId:randomUUID(),reference:"inv-001"}),{status:409});
+ assert.throws(()=>procurement.pay(f.db,f.staff,r.invoice.id,f.payment()),{status:403});
+ assert.throws(()=>procurement.pay(f.db,f.other,r.invoice.id,f.payment()),{status:404});
+ const payment=f.payment({amount:"130",method:"Bank transfer"});const final=procurement.pay(f.db,f.manager,r.invoice.id,payment);assert.equal(final.invoice.balance_minor,0);assert.equal(final.payments.length,2);
+ assert.equal(procurement.pay(f.db,f.manager,r.invoice.id,payment).payments.length,2);
+ assert.throws(()=>procurement.pay(f.db,f.owner,r.invoice.id,f.payment()),{status:409});
+ assert.equal(procurement.purchases(f.db,f.owner,{status:"paid"}).count,1);
+ assert.equal(procurement.suppliers(f.db,f.owner).totals.paid,18000);
+ assert.equal(business.expenses(f.db,f.owner).count,2);assert.equal(catalogue.list(f.db,f.owner).items[0].available,40);
+ assert.throws(()=>f.db.exec("DELETE FROM procurement_payments"),/append only/);
+});
+test("overdue filters, archived suppliers can settle debt, invoice snapshots survive renaming",t=>{
+ const f=fixture(t),r=procurement.receive(f.db,f.owner,f.purchase({invoiceDate:future(-10),dueDate:future(-1)}));
+ assert.equal(procurement.purchases(f.db,f.owner,{status:"overdue"}).count,1);
+ procurement.saveSupplier(f.db,f.owner,{name:"Renamed",archived:1,version:0,reason:"Changed name"},f.supplier.id);
+ assert.equal(procurement.invoice(f.db,f.owner,r.invoice.id).invoice.supplier_name,"Local wholesaler");
+ assert.equal(procurement.pay(f.db,f.owner,r.invoice.id,f.payment({amount:"180"})).invoice.balance_minor,0);
+ assert.equal(procurement.purchases(f.db,f.owner,{status:"overdue"}).count,0);
+});
+test("simple supplier spending adds an expense once; stock receipt links supplier without double counting",t=>{
+ const f=fixture(t),body={requestId:randomUUID(),amount:"180.50",date:today(),notes:"Receipt 1"};
+ const result=procurement.recordSpending(f.db,f.manager,f.supplier.id,body);
+ assert.equal(procurement.recordSpending(f.db,f.manager,f.supplier.id,body).id,result.id);
+ assert.throws(()=>procurement.recordSpending(f.db,f.manager,f.supplier.id,{...body,amount:"181"}),{status:409});
+ assert.throws(()=>procurement.recordSpending(f.db,f.staff,f.supplier.id,body),{status:403});
+ assert.throws(()=>procurement.recordSpending(f.db,f.other,f.supplier.id,body),{status:404});
+ assert.equal(procurement.supplierOptions(f.db,f.owner).suppliers[0].id,f.supplier.id);
+ assert.equal(procurement.supplierOptions(f.db,f.other).suppliers.length,0);
+ assert.throws(()=>procurement.supplierOptions(f.db,f.staff),{status:403});
+ const data=catalogue.stock(f.db,f.owner,f.item.id,{kind:"receipt",version:f.item.version,quantity:30,unitCost:"6",expiryPolicy:"dated",expiryDate:future(60),supplierId:f.supplier.id,reason:"Restock"});
+ const i=data.items[0];
+ assert.equal(i.available,40);assert.equal(i.batches[0].quantity,10);assert.equal(i.batches[1].supplier_name,f.supplier.name);
+ assert.equal(catalogue.itemHistory(f.db,f.owner,i.id).lastRestock.after.supplier_name,f.supplier.name);
+ assert.equal(procurement.spending(f.db,f.owner,f.supplier.id).spent,18050);
+ const exp=business.expenses(f.db,f.owner);assert.equal(exp.count,1);assert.equal(exp.rows[0].category,"Supplier purchase");assert.equal(exp.totals.total,18050);
+ const summary=business.summary(f.db,f.owner);assert.equal(summary.expenses,18050);assert.equal(summary.supplier_spending,18050);assert.equal(summary.operating_expenses,0);assert.equal(summary.net_profit,0);
+ assert.equal(business.expenses(f.db,f.other).count,0);assert.equal(business.summary(f.db,f.staff).supplier_spending,undefined);
+});
+test("reject wrong or archived supplier atomically; quantity correction is actual count, not restock",t=>{
+ const f=fixture(t),other=procurement.saveSupplier(f.db,f.other,{name:"Another supplier",reason:"New supplier"}).supplier;
+ const body={kind:"receipt",version:f.item.version,quantity:30,unitCost:"6",expiryPolicy:"dated",expiryDate:future(60),reason:"Restock"};
+ assert.throws(()=>catalogue.stock(f.db,f.owner,f.item.id,{...body,supplierId:other.id}),{status:404});
+ procurement.saveSupplier(f.db,f.owner,{name:f.supplier.name,archived:1,version:0,reason:"Archive old supplier"},f.supplier.id);
+ assert.throws(()=>catalogue.stock(f.db,f.owner,f.item.id,{...body,supplierId:f.supplier.id}),{status:409});
+ assert.equal(catalogue.list(f.db,f.owner).items[0].available,10);
+ assert.throws(()=>procurement.recordSpending(f.db,f.owner,f.supplier.id,{requestId:randomUUID(),amount:"10",date:today()}),{status:409});
+ const i=catalogue.list(f.db,f.owner).items[0];
+ const correction={kind:"adjustment",version:i.version,batchId:i.batches[0].id,quantity:4,reason:"Physical count"};
+ const updated=catalogue.stock(f.db,f.owner,i.id,correction).items[0];assert.equal(updated.available,4);
+ assert.throws(()=>catalogue.stock(f.db,f.manager,i.id,{...correction,version:updated.version,quantity:3}),{status:403});
+ const zero=catalogue.stock(f.db,f.owner,i.id,{...correction,version:updated.version,quantity:0}).items[0];assert.equal(zero.available,0);
+ const restored=catalogue.stock(f.db,f.owner,i.id,{...correction,version:zero.version,quantity:2}).items[0];assert.equal(restored.available,2);
+ assert.equal(business.expenses(f.db,f.owner).count,0);
+});

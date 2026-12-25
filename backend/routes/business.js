@@ -1,0 +1,20 @@
+const express=require("express");
+const db=require("../db");
+const {requireAuth}=require("../services/localAuth");
+const service=require("../services/business");
+const {CatalogueError}=require("../services/catalogue");
+const router=express.Router();
+router.use((req,res,next)=>{res.set("Cache-Control","no-store");next();});
+router.use(requireAuth);
+function handle(fn,status=200){return (req,res)=>{try{res.status(status).json({status:"success",...fn(req)});}catch(e){if(e instanceof CatalogueError)return res.status(e.status).json({status:"error",message:e.message});console.error("Business operation failed",e.code||e.name);res.status(500).json({status:"error",message:"Business operation could not be completed. Try again."});}};}
+router.get("/summary",handle(req=>service.summary(db,req.auth,req.query)));
+router.get("/sales",handle(req=>service.sales(db,req.auth,req.query)));
+router.get("/sales/:id",handle(req=>service.invoice(db,req.auth,req.params.id)));
+router.post("/sales/:id/refund",handle(req=>service.refundSale(db,req.auth,req.params.id,req.body||{}),201));
+router.get("/cash-counts",handle(req=>service.cashCounts(db,req.auth,req.query)));
+router.post("/cash-counts",handle(req=>service.recordCashCount(db,req.auth,req.body||{}),201));
+router.get("/daily-sales",handle(req=>service.dailySales(db,req.auth,req.query)));
+router.post("/sales",handle(req=>service.checkout(db,req.auth,req.body||{}),201));
+router.get("/expenses",handle(req=>service.expenses(db,req.auth,req.query)));
+router.post("/expenses",handle(req=>service.addExpense(db,req.auth,req.body||{}),201));
+module.exports=router;

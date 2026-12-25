@@ -1,0 +1,37 @@
+.proc-page .proc-form,.proc-page .proc-details-panel{border-top:4px solid #0d7e70}
+.proc-page .proc-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 20px;align-items:start}
+.proc-page .proc-form-grid .field{margin:0;min-width:0}
+.proc-page .proc-form form,.proc-page .proc-fieldset,.proc-page .proc-invoice-fields,.proc-page .proc-picker{display:grid;gap:14px;min-width:0}
+.proc-page fieldset{border:0;padding:0;margin:0;min-width:0}
+.proc-page .proc-fieldset{width:100%}
+.proc-page .proc-line{display:grid;gap:12px;background:#f8fbfa;border:1px solid #dfe8e4;border-radius:12px;padding:17px}
+.proc-page .proc-line-total{display:flex;justify-content:space-between;gap:10px;align-items:center;padding-top:8px;font-size:14px;color:#435650}
+.proc-page .proc-line-total strong,.proc-page .proc-money{font-weight:700;color:#183b34;font-size:15px}
+.proc-page .proc-total{display:flex;justify-content:space-between;align-items:center;background:#e5f3ef;border-radius:12px;padding:18px;color:#145b50;font-weight:600}
+.proc-page .proc-total strong{font-size:clamp(22px,3vw,30px);overflow-wrap:anywhere}
+.proc-page .proc-main-action{width:100%;padding:15px;font-size:16px}
+.proc-page .proc-check{padding:14px;background:#f0f7f4;border:1px solid #d5e7df;border-radius:10px}
+.proc-page .proc-check small{display:block;margin-top:4px}
+.proc-page .proc-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;margin:16px 0}
+.proc-page .proc-details div{display:flex;flex-direction:column;gap:5px;overflow-wrap:anywhere}
+.proc-page .proc-details small,.proc-page .biz-table td small{display:block;color:#61726b;font-weight:400;font-size:12px}
+.proc-page .proc-tag{display:inline-block;font-size:12px;font-weight:650;background:#e4f4ed;color:#176245;padding:5px 10px;border-radius:6px;white-space:nowrap}
+.proc-page .proc-tag.archived{background:#ecefee;color:#596b64}
+.proc-page .proc-tag.outstanding{background:#f9efd9;color:#81580b}
+.proc-page .proc-tag.overdue{background:#fbe7e7;color:#a32f36}
+.proc-page .proc-history-filters{align-items:end}
+.proc-page .proc-history-filters .field{margin:0}
+.proc-page button.text-link{text-align:left;overflow-wrap:anywhere}
+.proc-page .proc-picker .biz-pager{margin:0;border:0;padding:0}
+.proc-page .biz-panel h3{margin:10px 0}
+@media(max-width:760px){.proc-page .proc-form-grid{grid-template-columns:1fr}.proc-page .proc-history-filters{align-items:stretch}.proc-page .proc-total{flex-wrap:wrap}.proc-page .proc-line{padding:12px}}
+/* Simple supplier workflow: directory, or one supplier at a time. */
+.supplier-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.supplier-overview .biz-metric{min-height:86px;padding:16px}
+.supplier-detail-grid{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,1.25fr);gap:20px;align-items:start}
+.supplier-total{padding:16px;background:#e8f5ef;border-radius:10px;display:grid;gap:7px;color:#145c4c}
+.supplier-total strong{font-size:30px;font-weight:750;overflow-wrap:anywhere}
+.simple-supplier-form{max-width:760px}
+.simple-supplier-form .primary-button{max-width:360px}
+.supplier-simple details summary{cursor:pointer;color:#50625a;font-size:13px}
+@media(max-width:760px){.supplier-detail-grid{grid-template-columns:1fr}}
