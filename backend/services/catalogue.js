@@ -125,13 +125,13 @@ function pickingCtx(auth){
     if(!["owner","manager","staff"].includes(auth.user.role))throw new CatalogueError(403,"Access denied.");
     return auth.workspace.id;
 }
-function pickItems(db,auth){
+function pickItems(db,auth,id=null){
     const w=pickingCtx(auth),today=dayNow();
     const items=db.prepare(`SELECT i.id,i.sku,i.variant,i.price_minor,i.version,p.name AS product_name,c.name AS category_name
       FROM catalogue_items i JOIN catalogue_products p ON i.workspace_id=p.workspace_id AND i.product_id=p.id
       JOIN catalogue_categories c ON c.workspace_id=p.workspace_id AND c.id=p.category_id
-      WHERE i.workspace_id=? AND i.deleted=0 AND i.archived=0 AND p.deleted=0 AND c.deleted=0 AND c.archived=0 ORDER BY p.name,i.variant`).all(w);
-    return {today,items:items.map(i=>({...i,...batchSummary(batchesFor(db,w,i.id,today)),available:stockBalance(db,w,i.id).available}))};
+      WHERE i.workspace_id=? AND i.deleted=0 AND i.archived=0 AND p.deleted=0 AND c.deleted=0 AND c.archived=0 AND (? IS NULL OR i.id=?) ORDER BY p.name,i.variant`).all(w,id,id);
+    return {today,currency:db.prepare("SELECT currency FROM workspace_settings WHERE workspace_id=?").get(w)?.currency||"GHS",items:items.map(i=>({...i,...batchSummary(batchesFor(db,w,i.id,today)),available:stockBalance(db,w,i.id).available}))};
 }
 function pickPlan(db,auth,id,quantity){
     const w=pickingCtx(auth);quantity=integer(quantity,1,100000000,"Requested quantity");

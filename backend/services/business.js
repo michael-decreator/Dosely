@@ -42,8 +42,8 @@ function checkout(db,auth,body){
  const subtotal=lines.reduce((n,l)=>n+l.quantity*l.unitPriceMinor,0);
  int(subtotal,0,100000000000,"cart total");
  const legacy=body.checkoutVersion===undefined;
- if(!legacy&&body.checkoutVersion!==2)fail(400,"Unsupported checkout version. Refresh Dosely.");
- let cashReceived=null,hash;
+ if(!legacy&&![2,3].includes(body.checkoutVersion))fail(400,"Unsupported checkout version. Refresh Dosely.");
+ let cashReceived=null,hash,customerId=null;
  if(legacy){
   // An already completed Phase 8 checkout may safely be retried after upgrading.
   // Never complete a new checkout with an outdated request format.
@@ -55,17 +55,25 @@ function checkout(db,auth,body){
    cashReceived=catalogue.decimal(body.cashReceived,100000000000,"Cash received");
    if(cashReceived<subtotal)fail(400,"Cash received must cover the total.");
   }else if(body.cashReceived!==undefined&&body.cashReceived!==null)fail(400,"Cash received applies only to cash payments.");
-  hash=createHash("sha256").update(JSON.stringify({version:2,lines,payment,cashReceived,actor:auth.membershipId})).digest("hex");
+  if(body.checkoutVersion===3)customerId=txt(body.customerId,"customer reference",100,1);
+  else if(body.customerId!==undefined)fail(400,"Use the supported customer checkout format.");
+  const hashed=body.checkoutVersion===3?{version:3,lines,payment,cashReceived,actor:auth.membershipId,customerId}:{version:2,lines,payment,cashReceived,actor:auth.membershipId};
+  hash=createHash("sha256").update(JSON.stringify(hashed)).digest("hex");
  }
  return tx(db,()=>{
   const previous=db.prepare("SELECT id,request_hash FROM business_sales WHERE workspace_id=? AND request_id=?").get(w,requestId);
   if(previous){if(previous.request_hash!==hash)fail(409,"This checkout reference is already used. Check your sales history.");return invoice(db,auth,previous.id);}
   if(legacy)fail(400,"Older checkout was not recorded. Start a new sale with the updated checkout.");
+  if(customerId){
+   if(!require("./sharedSecurity").access(db,auth).includes("customerLink"))fail(403,"Customer linking is restricted. Ask the owner.");
+   require("./operations").validateCustomer(db,w,customerId);
+  }
   const id=randomUUID(),reference="DS-"+id.toUpperCase(),stamp=new Date().toISOString();
   const taken=lines.map(l=>catalogue.consumeSale(db,auth,l,reference));
   const cost=taken.some(l=>l.cost===null)?null:taken.reduce((n,l)=>n+l.cost,0);
   if(cost!==null)int(cost,0,Number.MAX_SAFE_INTEGER,"cost total");
   db.prepare("INSERT INTO business_sales(id,workspace_id,request_id,request_hash,invoice,actor_membership_id,actor_name,actor_employee_id,customer,payment,currency,subtotal_minor,discount_minor,total_minor,cost_minor,created_at,cash_received_minor,change_minor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id,w,requestId,hash,reference,auth.membershipId,auth.user.fullName,auth.user.employeeId,"",payment,unit(db,w),subtotal,0,subtotal,cost,stamp,cashReceived,cashReceived===null?null:cashReceived-subtotal);
+  if(customerId)db.prepare("INSERT INTO customer_sale_links VALUES(?,?,?,?)").run(w,id,customerId,stamp);
   for(let i=0;i<taken.length;i++){
    const l=taken[i],lineId=randomUUID();
    db.prepare("INSERT INTO business_sale_lines VALUES(?,?,?,?,?,?,?,?,?)").run(lineId,w,id,lines[i].itemId,l.name,l.sku,l.quantity,l.unitPriceMinor,l.cost);
@@ -140,9 +148,16 @@ function expenses(db,auth,q={}){
 function addExpense(db,auth,body){
  const w=context(auth,true),category=txt(body.category,"expense category",50,1),description=txt(body.description,"description",250,3),day=date(body.date),amount=catalogue.decimal(body.amount,1000000000,"Expense");
  if(!["Rent","Utilities","Salaries","Transport","Maintenance","Supplies","Other operating costs"].includes(category)||amount===0||day>today())fail(400,"Choose an operating expense, positive amount and valid past or current date.");
- const id=randomUUID();
- db.prepare("INSERT INTO business_expenses VALUES(?,?,?,?,?,?,?,?,?,?)").run(id,w,auth.membershipId,auth.user.fullName,auth.user.employeeId,category,description,amount,day,new Date().toISOString());
- return {id};
+ const requestId=body.requestId===undefined?randomUUID():txt(body.requestId,"expense request ID",80,12);
+ const hash=createHash("sha256").update(JSON.stringify({actor:auth.membershipId,category,description,amount,day})).digest("hex");
+ return tx(db,()=>{
+  const existing=db.prepare("SELECT expense_id,request_hash FROM expense_request_refs WHERE workspace_id=? AND request_id=?").get(w,requestId);
+  if(existing){if(existing.request_hash!==hash)fail(409,"Expense reference was used with different details. Review the expense history.");return {id:existing.expense_id};}
+  const id=randomUUID();
+  db.prepare("INSERT INTO business_expenses VALUES(?,?,?,?,?,?,?,?,?,?)").run(id,w,auth.membershipId,auth.user.fullName,auth.user.employeeId,category,description,amount,day,new Date().toISOString());
+  db.prepare("INSERT INTO expense_request_refs VALUES(?,?,?,?)").run(w,requestId,hash,id);
+  return {id};
+ });
 }
 function summary(db,auth,q={}){
  const w=context(auth),{from,to}=period(q),staff=isStaff(auth);

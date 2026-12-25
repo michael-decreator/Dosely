@@ -385,6 +385,14 @@ router.post("/login", authLimiter, async (req, res) => {
         const settings = settingsResult.data;
 
 
+        // Keep cosmetic email branding aligned with the verified workspace.
+        // This metadata is never used to grant membership or authorize a request.
+        if (user.user_metadata?.dosely_workspace_name !== workspace.name) {
+            try {
+                await supabase.auth.updateUser({data:{dosely_workspace_name:workspace.name}});
+            } catch { /* Branding is optional; never block a valid login. */ }
+        }
+
         // Hash the password for future offline verification
 
         const passwordHash = await hashPassword(password);

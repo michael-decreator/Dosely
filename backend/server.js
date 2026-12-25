@@ -1,61 +1,36 @@
 const express = require("express");
 const cookieParser = require("cookie-parser");
 
+const path = require("node:path");
+const {config,guard,serverFor,staticDir}=require("./services/sharedConfig");
+const cfg=config();
+const sharedStatic=(cfg.mode==="shared"||process.env.DOSELY_LOCAL_APP==="1")?staticDir(__dirname):null;
+const { acquireDeviceLock } = require("./services/deviceLock");
+const releaseDeviceLock = acquireDeviceLock(path.join(__dirname, "data"));
 const db = require("./db");
+if(cfg.mode==="shared"&&db.prepare("SELECT id FROM workspaces WHERE id<>? LIMIT 1").get(process.env.DOSELY_WORKSPACE_ID))throw new Error("The shared database contains a different workspace. Restore the intended business backup first.");
 
 const authRoutes = require("./routes/auth");
 const { employeesRouter, enrollmentRouter } = require("./routes/employees");
 const catalogueRouter = require("./routes/catalogue");
 const procurementRouter = require("./routes/procurement");
 const businessRouter = require("./routes/business");
+const { requireAuth } = require("./services/localAuth");
+const { router: backupsRouter, startBackups } = require("./routes/backups");
+const sharedRouter=require("./routes/shared");
+const operationsRouter=require("./routes/operations");
+const notificationsRouter=require("./routes/notifications");
+const {startReports}=require("./services/emailReports");
+const sharedSecurity=require("./services/sharedSecurity");
 
 
 const app = express();
 
-const PORT = 4000;
-
-
+const PORT = cfg.port;
 app.disable("x-powered-by");
-
-
-// ==========================================
-// LOCAL DEVELOPMENT SECURITY
-// ==========================================
-
-const allowedHosts = new Set([
-    "localhost:5173",
-    "127.0.0.1:5173",
-    "localhost:4000",
-    "127.0.0.1:4000"
-]);
-
-const allowedOrigins = new Set([
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:4000",
-    "http://127.0.0.1:4000"
-]);
-
-
-app.use((req, res, next) => {
-
-    const host = req.get("host");
-    const origin = req.get("origin");
-
-    if (
-        !allowedHosts.has(host) ||
-        (origin && !allowedOrigins.has(origin))
-    ) {
-
-        return res.status(403).json({
-            status: "error",
-            message: "Request origin not allowed"
-        });
-    }
-
-    next();
-});
-
+if(cfg.proxy)app.set("trust proxy","loopback");
+app.use(guard(cfg));
+app.use("/api",(req,res,next)=>{res.set("Cache-Control","no-store");next();});
 
 // ==========================================
 // MIDDLEWARE
@@ -72,22 +47,43 @@ app.use(cookieParser());
 // AUTHENTICATION ROUTES
 // ==========================================
 
+// A restored database always issues a new generation, with no active sessions.
+// Stale browser tabs cannot replay sales, stock changes or supplier payments.
+if(cfg.mode==="shared")db.prepare("INSERT OR IGNORE INTO app_metadata(key,value) VALUES('restore_generation',?)").run(require("node:crypto").randomUUID());
+const storageGeneration = db.prepare("SELECT value FROM app_metadata WHERE key='restore_generation'").get()?.value || "";
+app.get("/api/auth/me", requireAuth, (req,res) => {
+    res.set("Cache-Control","no-store");
+    res.json({status:"success",user:req.auth.user,workspace:req.auth.workspace,expiresAt:req.auth.expiresAt,storageGeneration,permissions:sharedSecurity.access(db,req.auth),mode:cfg.mode});
+});
+app.use((req,res,next) => {
+    if (storageGeneration && !["GET","HEAD","OPTIONS"].includes(req.method)
+        && /^\/api\/(catalogue|business|procurement|operations|notifications)(\/|$)/.test(req.path)
+        && req.get("X-Dosely-Storage-Generation") !== storageGeneration) {
+        return res.status(409).json({status:"error",message:"The database was restored. Reload Dosely and sign in again before recording changes."});
+    }
+    next();
+});
+if(cfg.mode==="shared")app.post("/api/auth/register",(req,res)=>res.status(403).json({status:"error",message:"This shared host belongs to an existing business. Sign in or ask the owner for an employee invitation."}));
 app.use("/api/auth", authRoutes);
 app.use("/api/employees", employeesRouter);
 app.use("/api/enrollment", enrollmentRouter);
+app.use((req,res,next)=>{if(/^\/api\/(catalogue|business|procurement|operations)(\/|$)/.test(req.path))return requireAuth(req,res,()=>sharedSecurity.gate(db)(req,res,next));next();});
+app.use("/api/shared",sharedRouter);
+app.use("/api/operations",operationsRouter);
+app.use("/api/notifications",notificationsRouter);
 app.use("/api/catalogue", catalogueRouter);
 app.use("/api/business", businessRouter);
 app.use("/api/procurement", procurementRouter);
+app.use("/api/backups", backupsRouter);
 
 
 // ==========================================
 // MAIN SERVER ENDPOINT
 // ==========================================
 
-app.get("/", (req, res) => {
-
-    res.send("Dosely backend is running!");
-});
+if(sharedStatic){
+    app.use(express.static(sharedStatic,{index:"index.html",dotfiles:"deny",setHeaders(res,file){res.set("Cache-Control",file.endsWith(".html")?"no-store":"private, max-age=300");}}));
+}else app.get("/", (req,res)=>res.send("Dosely backend is running!"));
 
 
 // ==========================================
@@ -260,9 +256,20 @@ app.use((error, req, res, next) => {
 // START SERVER
 // ==========================================
 
-app.listen(PORT, "127.0.0.1", () => {
+const server = serverFor(app,cfg);
+let stopReports=async()=>{};
+let shuttingDown=false;
+server.listen(PORT, cfg.host, () => {
 
     console.log(
-        `Dosely server running on port ${PORT}`
+        `Dosely server running on port ${PORT} (${cfg.mode} mode)`
     );
+    startBackups();
+    stopReports=startReports(db);
 });
+function shutdown() {
+    if(shuttingDown)return;shuttingDown=true;
+    server.close(async () => { await stopReports(); try { db.close(); } finally { releaseDeviceLock(); process.exit(0); } });
+}
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);

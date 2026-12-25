@@ -1,3 +1,7 @@
+import Notifications from "./Notifications";
+import {Customers, StockAlerts, BusinessReports} from "./Operations";
+import Shared,{allowed,modulePermission,useSharedStatus} from "./Shared";
+import Backups from "./Backups";
 import { Suppliers,Purchases } from "./Procurement";
 import { Analytics,PointOfSale,SalesPage,Expenses,StockReport,CashReconciliation,DailySales} from "./Business";
 import { Fragment, useCallback, useEffect, useState } from "react";
@@ -19,13 +23,16 @@ const moduleItems = [
   { label:"Daily sales", target:"daily-sales", roles:["owner","manager"], group:"SALES" },
   { label:"Sales & receipts", target:"sales", roles:["owner","manager"], group:"SALES" },
   { label:"My sales", target:"sales", roles:["staff"], group:"SALES" },
+  { label:"Customers", target:"customers", roles:["owner","manager"], group:"SALES" },
   { label:"Inventory", target:"inventory", roles:["owner","manager"], group:"STOCK" },
+  { label:"Stock alerts", target:"stock-alerts", roles:["owner","manager"], group:"STOCK" },
   { label:"Suppliers", target:"suppliers", roles:["owner","manager"], group:"STOCK" },
   { label:"Stock reconciliation", target:"reconcile", roles:["owner","manager"], group:"STOCK" },
   { label:"Stock report", target:"stock-report", roles:["owner","manager"], group:"STOCK" },
   { label:"Cash reconciliation", target:"cash-reconcile", roles:["owner","manager"], group:"FINANCE" },
   { label:"Expenses", target:"expenses", roles:["owner","manager"], group:"FINANCE" },
   { label:"Financial report", target:"financial", roles:["owner","manager"], group:"FINANCE" },
+  { label:"Business reports", target:"reports", roles:["owner","manager"], group:"FINANCE" },
   { label:"Employees", target:"employees", roles:["owner"], group:"TEAM" },
   { label:"Activity log", target:"activity", roles:["owner"], group:"TEAM" },
 ];
@@ -207,8 +214,11 @@ function Status({ value }) {
   return <span className={`status-pill ${value}`} role="status"><i />{label}</span>;
 }
 
-function Dashboard({ session, onLogout, onSessionExpired }) {
+function Dashboard({ session:originalSession, onLogout, onSessionExpired }) {
+  const connection=useSharedStatus(originalSession,onSessionExpired);
+  const session={...originalSession,permissions:connection.permissionList,mode:connection.mode};
   const [page, setPage] = useState("overview");
+  const [inventoryItem,setInventoryItem]=useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [cloud, setCloud] = useState("checking");
   const [logoutBusy, setLogoutBusy] = useState(false);
@@ -216,7 +226,10 @@ function Dashboard({ session, onLogout, onSessionExpired }) {
   const { user, workspace, expiresAt } = session;
   const name = user.fullName || user.email;
   const initials = String(name).split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
-  const modules = moduleItems.filter((item) => item.roles.includes(user.role));
+  const modules = moduleItems.filter((item) => item.roles.includes(user.role)&&(!modulePermission[item.target]||allowed(session,modulePermission[item.target])));
+  const canOpen=target=>!modulePermission[target]||allowed(session,modulePermission[target]);
+  const dashboardAllowed=allowed(session,user.role==="staff"?"sales":"finance");
+  const activePage=canOpen(page)?page:"overview";
 
   const checkCloud = useCallback(async (signal) => {
     setCloud("checking");
@@ -261,7 +274,9 @@ function Dashboard({ session, onLogout, onSessionExpired }) {
     }
   }
 
-  function navigate(next) {
+  function navigate(next,id=null) {
+    if(!canOpen(next))return;
+    setInventoryItem(next==="inventory"?id:null);
     setPage(next);
     setMenuOpen(false);
   }
@@ -279,6 +294,9 @@ function Dashboard({ session, onLogout, onSessionExpired }) {
           <button className={page === "overview" ? "nav-active" : ""} onClick={() => navigate("overview")} aria-current={page === "overview" ? "page" : undefined}>Overview</button>
           {["SALES","STOCK","FINANCE","TEAM"].map(group=>modules.some(item=>item.group===group)&&<Fragment key={group}><p>{group}</p>{modules.filter(item=>item.group===group).map(item=><button key={item.target} className={page===item.target?"nav-active":""} onClick={()=>navigate(item.target)} aria-current={page===item.target?"page":undefined}>{item.label}</button>)}</Fragment>)}
           <p>ACCOUNT</p>
+          {user.role==="owner"&&<button className={page==="shared"?"nav-active":""} onClick={()=>navigate("shared")}>Shared access & security</button>}
+          {user.role==="owner"&&<button className={page==="notifications"?"nav-active":""} onClick={()=>navigate("notifications")} aria-current={page==="notifications"?"page":undefined}>Email &amp; notifications</button>}
+          {user.role==="owner"&&<button className={page==="backups"?"nav-active":""} onClick={()=>navigate("backups")} aria-current={page==="backups"?"page":undefined}>Backup & recovery</button>}
           <button className={page === "profile" ? "nav-active" : ""} onClick={() => navigate("profile")} aria-current={page === "profile" ? "page" : undefined}>My profile</button>
         </nav>
         <div className="sidebar-bottom">
@@ -289,13 +307,15 @@ function Dashboard({ session, onLogout, onSessionExpired }) {
       {menuOpen && <button className="mobile-overlay" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
       <div className="main-area">
         <header className="topbar">
-          <div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle navigation" aria-expanded={menuOpen}>Menu</button><span>{{overview:"Overview",profile:"My profile",employees:"Employees",activity:"Activity log",inventory:"Inventory",suppliers:"Suppliers",purchases:"Purchases",pos:"Point of sale",sales:"Sales & receipts","daily-sales":"Daily sales","cash-reconcile":"Cash reconciliation",expenses:"Expenses",financial:"Financial report",reconcile:"Stock reconciliation","stock-report":"Stock report"}[page]}</span></div>
-          <div className="topbar-right"><Status value={cloud} /><button className="secondary-button compact-button" onClick={() => checkCloud()} disabled={cloud === "checking"}>Recheck</button></div>
+          <div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle navigation" aria-expanded={menuOpen}>Menu</button><span>{{overview:"Overview",profile:"My profile",shared:"Shared access & security",backups:"Backup & recovery",notifications:"Email & notifications",employees:"Employees",activity:"Activity log",inventory:"Inventory",customers:"Customers","stock-alerts":"Stock alerts",reports:"Business reports",suppliers:"Suppliers",purchases:"Purchases",pos:"Point of sale",sales:"Sales & receipts","daily-sales":"Daily sales","cash-reconcile":"Cash reconciliation",expenses:"Expenses",financial:"Financial report",reconcile:"Stock reconciliation","stock-report":"Stock report"}[page]}</span></div>
+          <div className="topbar-right"><span className={"shared-status "+(connection.connected?"ok":"warn")}>{connection.connected?(connection.mode==="shared"?"Shared host connected":"Local host connected"):"Host unreachable"}</span><Status value={cloud} /><button className="secondary-button compact-button" onClick={() => checkCloud()} disabled={cloud === "checking"}>Recheck</button></div>
         </header>
 
         <main className={"main-content phase12-content "+(page==="pos"?"phase12-pos-content":"")}>
           <Notice>{logoutError}</Notice>
-          {page === "overview" ? <Analytics session={session} navigate={navigate}/> : page === "pos" ? <PointOfSale session={session}/> : page === "sales" ? <SalesPage session={session}/> : page === "cash-reconcile" && ["owner","manager"].includes(user.role) ? <CashReconciliation/> : page === "daily-sales" && ["owner","manager"].includes(user.role) ? <DailySales/> : page === "financial" && ["owner","manager"].includes(user.role) ? <Analytics session={session} navigate={navigate} financial/> : page === "expenses" && ["owner","manager"].includes(user.role) ? <Expenses/> : ["stock-report","reconcile"].includes(page) && ["owner","manager"].includes(user.role) ? <StockReport session={session} navigate={navigate} reconcile={page==="reconcile"}/> : page === "suppliers" && ["owner","manager"].includes(user.role) ? <Suppliers navigate={navigate} session={session}/> : page === "purchases" && ["owner","manager"].includes(user.role) ? <Purchases session={session} navigate={navigate}/> : page === "inventory" && ["owner","manager"].includes(user.role) ? <Catalogue role={user.role} /> : ["employees","activity"].includes(page) && user.role === "owner" ? <Employees initialTab={page === "activity" ? "activity" : "employees"} /> : <>
+          {!connection.connected&&<div className="notice notice-error shared-offline" role="alert">Host unavailable. Do not accept payment or start a new transaction until the host reconnects. An interrupted checkout must be retried with its original reference.</div>}
+          {page!==activePage&&<Notice>Access to this page was restricted. Choose an available module.</Notice>}
+          {activePage === "notifications" && user.role==="owner" ? <Notifications/> : activePage === "shared" && user.role==="owner" ? <Shared session={session} connection={connection}/> : activePage === "backups" && user.role==="owner" ? <Backups/> : activePage === "overview" ? (dashboardAllowed?<Analytics session={session} navigate={navigate} liveRevision={connection.revision}/>:<section className="panel shared-panel"><h1>Welcome, {name.split(" ")[0]}.</h1><p>Choose an available module from the sidebar.</p></section>) : activePage === "customers" ? <Customers liveRevision={connection.revision}/> : activePage === "stock-alerts" ? <StockAlerts navigate={navigate} liveRevision={connection.revision}/> : activePage === "reports" ? <BusinessReports liveRevision={connection.revision}/> : activePage === "pos" ? <PointOfSale session={session} connection={connection}/> : activePage === "sales" ? <SalesPage session={session} liveRevision={connection.revision}/> : activePage === "cash-reconcile" && ["owner","manager"].includes(user.role) ? <CashReconciliation/> : activePage === "daily-sales" && ["owner","manager"].includes(user.role) ? <DailySales/> : activePage === "financial" && ["owner","manager"].includes(user.role) ? <Analytics session={session} navigate={navigate} financial liveRevision={connection.revision}/> : activePage === "expenses" && ["owner","manager"].includes(user.role) ? <Expenses session={session}/> : ["stock-report","reconcile"].includes(activePage) && ["owner","manager"].includes(user.role) ? <StockReport session={session} navigate={navigate} reconcile={activePage==="reconcile"}/> : activePage === "suppliers" && ["owner","manager"].includes(user.role) ? <Suppliers navigate={navigate} session={session}/> : activePage === "purchases" && ["owner","manager"].includes(user.role) ? <Purchases session={session} navigate={navigate}/> : activePage === "inventory" && ["owner","manager"].includes(user.role) ? <Catalogue key={inventoryItem||"catalogue"} initialItemId={inventoryItem} role={user.role} canStock={allowed(session,"stock")} liveRevision={connection.revision} mode={connection.mode}/> : ["employees","activity"].includes(activePage) && user.role === "owner" ? <Employees initialTab={activePage === "activity" ? "activity" : "employees"} /> : <>
             <section className="welcome"><div><p className="eyebrow">ACCOUNT</p><h1>My profile</h1><p className="muted">Your current authenticated account details.</p></div></section>
             <section className="panel profile-panel">
               <div className="profile-header"><span className="avatar large-avatar">{initials}</span><div><h2>{name}</h2><p className="muted">{roleName(user.role)}</p></div></div>
@@ -304,7 +324,7 @@ function Dashboard({ session, onLogout, onSessionExpired }) {
                 <div><dt>Email</dt><dd>{user.email}</dd></div>
                 <div><dt>Employee ID</dt><dd>{user.employeeId || "Not assigned"}</dd></div>
                 <div><dt>Role</dt><dd>{roleName(user.role)}</dd></div>
-                <div><dt>Workspace</dt><dd>{workspace.name}</dd></div><div><dt>Local access</dt><dd>Signed in on this device</dd></div><div><dt>Cloud connectivity</dt><dd>{cloud==="online"?"Reachable":cloud} · business data stored locally</dd></div>
+                <div><dt>Workspace</dt><dd>{workspace.name}</dd></div><div><dt>Local access</dt><dd>Signed in on this device</dd></div><div><dt>Cloud connectivity</dt><dd>{cloud==="online"?"Reachable":cloud} · {connection.mode==="shared"?"business data stored on shared host":"business data stored locally"}</dd></div>
                 <div><dt>Session expires</dt><dd>{Number.isFinite(expiresAt) ? new Date(expiresAt).toLocaleString() : "Not provided"}</dd></div>
               </dl>
               <p className="muted profile-note">Your profile is read-only. An owner can edit non-owner employee names and roles from Employee management.</p>
@@ -345,7 +365,7 @@ export default function App() {
 
   if (loading || error) {
     return <main className="center-screen"><div className="panel loading-panel"><Brand />
-      {loading ? <><div className="spinner" role="status" aria-label="Loading" /><h2>Checking your session</h2><p className="muted">Connecting to your local Dosely server.</p></> :
+      {loading ? <><div className="spinner" role="status" aria-label="Loading" /><h2>Checking your session</h2><p className="muted">Connecting to your Dosely server.</p></> :
         <><h2>Connection unavailable</h2><Notice>{error}</Notice><button className="primary-button" onClick={() => load()}>Try again</button></>}
     </div></main>;
   }

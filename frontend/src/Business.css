@@ -86,3 +86,5 @@
 .expense-totals strong{font-size:20px;color:#17634c;overflow-wrap:anywhere}
 @media(max-width:980px){.pos-simple .pos-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pos-simple .pos-payment{grid-template-columns:1fr}.pos-simple .cash-change,.pos-simple .pos-payment .exact-cash{grid-column:1}}
 @media(max-width:760px){.main-content.phase12-content{padding:18px 14px 24px}.pos-simple .pos-grid{grid-template-columns:1fr}.pos-simple .pos-scroll-cart{max-height:300px}}
+
+.biz-form > fieldset.biz-form{border:0;padding:0;margin:0;min-width:0}

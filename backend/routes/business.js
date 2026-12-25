@@ -16,5 +16,5 @@ router.post("/cash-counts",handle(req=>service.recordCashCount(db,req.auth,req.b
 router.get("/daily-sales",handle(req=>service.dailySales(db,req.auth,req.query)));
 router.post("/sales",handle(req=>service.checkout(db,req.auth,req.body||{}),201));
 router.get("/expenses",handle(req=>service.expenses(db,req.auth,req.query)));
-router.post("/expenses",handle(req=>service.addExpense(db,req.auth,req.body||{}),201));
+router.post("/expenses",handle(req=>{if(!req.body?.requestId)throw new CatalogueError(400,"Reload Dosely before recording an expense.");return service.addExpense(db,req.auth,req.body||{});},201));
 module.exports=router;

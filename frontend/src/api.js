@@ -1,5 +1,6 @@
 /* All business requests go through Express. The browser never handles
    the session token directly: the HTTP-only cookie is sent automatically. */
+let storageGeneration = "";
 export class ApiError extends Error {
   constructor(message, status = 0) {
     super(message);
@@ -21,10 +22,11 @@ export async function api(path, { method = "GET", body, signal } = {}) {
       credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,
-      ...(body === undefined ? {} : {
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }),
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(storageGeneration ? { "X-Dosely-Storage-Generation": storageGeneration } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const data = await response.json().catch(() => null);
     if (!response.ok) {
@@ -39,7 +41,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
     if (controller.signal.aborted) {
       throw new ApiError("The request was interrupted or timed out. Please try again.");
     }
-    throw new ApiError("Cannot reach the local Dosely server. Check the backend terminal.");
+    throw new ApiError("Cannot reach the Dosely host. Check the network or backend terminal.");
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
@@ -51,6 +53,19 @@ export async function getSession(options) {
     const data = await api("/api/auth/me", options);
     if (!data.user?.id || !data.workspace?.id) {
       throw new ApiError("The server returned an incomplete session.");
+    }
+    if (!options?.signal?.aborted) {
+      storageGeneration = typeof data.storageGeneration === "string" ? data.storageGeneration : "";
+      if (storageGeneration) {
+        try {
+          if (sessionStorage.getItem("dosely-storage-generation") !== storageGeneration) {
+            for (const key of Object.keys(sessionStorage)) {
+              if (/^dosely-(checkout|spending|procurement|expense)-/.test(key)) sessionStorage.removeItem(key);
+            }
+            sessionStorage.setItem("dosely-storage-generation",storageGeneration);
+          }
+        } catch {}
+      }
     }
     return data;
   } catch (error) {

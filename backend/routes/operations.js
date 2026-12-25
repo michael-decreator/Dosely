@@ -1,0 +1,15 @@
+"use strict";
+const express=require("express"),db=require("../db"),s=require("../services/operations"),{CatalogueError}=require("../services/catalogue");
+const router=express.Router();
+const handle=(fn,status=200)=>(req,res)=>{try{res.status(status).json({status:"success",...fn(req)});}catch(e){if(e instanceof CatalogueError)return res.status(e.status).json({status:"error",message:e.message});console.error("Operations request failed",e.code||e.name);res.status(500).json({status:"error",message:"Unable to complete the operation. Try again."});}};
+router.get("/customers",handle(r=>s.customers(db,r.auth,r.query)));
+router.post("/customers",handle(r=>s.saveCustomer(db,r.auth,r.body||{}),201));
+router.get("/customers/:id",handle(r=>s.customerHistory(db,r.auth,r.params.id,r.query)));
+router.put("/customers/:id",handle(r=>s.saveCustomer(db,r.auth,r.body||{},r.params.id)));
+router.post("/customer-lookup",handle(r=>s.lookupCustomer(db,r.auth,r.body?.code)));
+router.get("/barcodes/:id",handle(r=>s.productBarcode(db,r.auth,r.params.id)));
+router.put("/barcodes/:id",handle(r=>s.saveBarcode(db,r.auth,r.params.id,r.body||{})));
+router.post("/scan",handle(r=>s.scan(db,r.auth,r.body?.barcode)));
+router.get("/alerts",handle(r=>s.alerts(db,r.auth,r.query)));
+router.get("/reports",handle(r=>s.reports(db,r.auth,r.query)));
+module.exports=router;

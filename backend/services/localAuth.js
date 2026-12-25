@@ -13,7 +13,7 @@ const COOKIE_NAME = "dosely_session";
 const COOKIE_OPTIONS = {
     httpOnly: true,
     sameSite: "strict",
-    secure: false,
+    secure: Boolean(process.env.DOSELY_PUBLIC_ORIGIN),
     path: "/api"
 };
 
@@ -31,6 +31,7 @@ function saveVerifiedAccount({
     passwordHash
 }) {
 
+    if(process.env.DOSELY_PUBLIC_ORIGIN && (workspace.id !== process.env.DOSELY_WORKSPACE_ID || membership.workspace_id !== workspace.id)) throw new Error("Account is not provisioned for this shared host.");
     const now = Date.now();
 
     db.exec("BEGIN IMMEDIATE");

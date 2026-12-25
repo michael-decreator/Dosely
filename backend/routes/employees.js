@@ -2,6 +2,7 @@ const express = require("express");
 const { rateLimit } = require("express-rate-limit");
 const { randomBytes, createHash } = require("node:crypto");
 const db = require("../db");
+const mail = require("../services/emailTransport");
 const createSupabaseClient = require("../config/supabase");
 const { validatePassword } = require("../utils/password");
 const { requireAuth, requireRole } = require("../services/localAuth");
@@ -183,7 +184,22 @@ for (const [route, action] of [["refresh","list"],["invite","invite"],["update",
                 console.error("Employee directory cache update failed");
             }
 
-            const messages = { list:"Employee directory refreshed.",invite:"Invitation created.",update:"Employee updated.",cancel:"Invitation cancelled." };
+            // The code is already committed and is always returned for private manual sharing.
+            // Do not store the raw invitation code in an email history table or retry blindly.
+            let mailMessage="";
+            if(code && mail.config().ready){
+                try{
+                    const brand=db.prepare("SELECT name FROM workspaces WHERE id=?").get(req.auth.workspace.id)?.name || "Your business";
+                    const invitation=mail.payload(brand,payload.email,"Employee invitation",[
+                        ["Join your team",["You have been invited to "+brand+". Open Dosely and select Join as employee. Use the exact invited email address, set your own password, and verify your email."]],
+                        ["Private invitation code",[code,"This code expires in seven days. Do not share it. If you did not expect an invitation, ignore this email."]],
+                        ["Open Dosely",[process.env.DOSELY_PUBLIC_ORIGIN||"Open Dosely on the authorized business computer."]]
+                    ]);
+                    await mail.send(invitation,mail.hash("employee-invite:"+result.invitationId),mail.config(),(url,opts)=>fetch(url,{...opts,signal:AbortSignal.timeout(5000)}));
+                    mailMessage=" Email accepted by the provider.";
+                }catch{warning=[warning,"Invitation was created, but email acceptance could not be confirmed. Share the code privately; do not create a duplicate invitation."].filter(Boolean).join(" ");}
+            }
+            const messages = { list:"Employee directory refreshed.",invite:"Invitation created."+mailMessage,update:"Employee updated.",cancel:"Invitation cancelled." };
             return res.status(action === "invite" ? 201 : 200).json({
                 status: "success", message: messages[action], ...directory,
                 ...(warning ? { warning } : {}),
@@ -205,8 +221,14 @@ enrollmentRouter.post("/register", enrollmentLimiter, async (req, res) => {
         if (check.error) throw cloudRpcError(check.error);
         if (check.data !== true) throw new RequestError(400, "Invalid or expired invitation for this email.");
 
+        // Cosmetic branding only. Older cloud installations may not have the optional lookup yet.
+        let brand;
+        try{
+            const result=await supabase.rpc("employee_invite_brand",{p_email:email,p_token_hash:tokenHash});
+            if(!result.error&&typeof result.data==="string")brand=result.data;
+        }catch{}
         const { data, error } = await supabase.auth.signUp({
-            email, password, options: { data: { dosely_owner_signup: false } }
+            email, password, options: { data: { dosely_owner_signup: false, ...(brand?{dosely_workspace_name:brand}:{}) } }
         });
         if (error) {
             if (error.code === "email_address_not_authorized") {

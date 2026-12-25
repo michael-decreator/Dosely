@@ -12,7 +12,7 @@ const migrate=(db,file)=>db.exec(readFileSync(path.join(migrationDir,file),"utf8
 function fixture(t,{legacy=false,priorStock=false,legacySales=false}={}){
  const db=new DatabaseSync(":memory:");t.after(()=>db.close());
  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE app_metadata(key TEXT PRIMARY KEY,value TEXT); INSERT INTO app_metadata VALUES('schema_version','1');");
- for(const name of migrations.filter(n=>!n.startsWith("006")&&!n.startsWith("007")&&!n.startsWith("008")&&!n.startsWith("009")&&!n.startsWith("010")&&!n.startsWith("011")&&!n.startsWith("012")))migrate(db,name);
+ for(const name of migrations.filter(n=>!n.startsWith("006")&&!n.startsWith("007")&&!n.startsWith("008")&&!n.startsWith("009")&&!n.startsWith("010")&&!n.startsWith("011")&&!n.startsWith("012")&&!n.startsWith("013")&&!n.startsWith("014")&&!n.startsWith("015")))migrate(db,name);
  const create=(w,role,id,employeeId)=>{
   db.prepare("INSERT OR IGNORE INTO workspaces(id,name) VALUES(?,?)").run(w,w);
   db.prepare("INSERT INTO users(id,full_name,email,password_hash) VALUES(?,?,?,?)").run(id,role,id+"@example.test","fixture");
@@ -37,7 +37,7 @@ function fixture(t,{legacy=false,priorStock=false,legacySales=false}={}){
  }
  migrate(db,migrations.find(n=>n.startsWith("007")));
  migrate(db,migrations.find(n=>n.startsWith("008")));
- if(!legacySales){migrate(db,migrations.find(n=>n.startsWith("009")));migrate(db,migrations.find(n=>n.startsWith("010")));migrate(db,migrations.find(n=>n.startsWith("011")));migrate(db,migrations.find(n=>n.startsWith("012")));}
+ if(!legacySales){migrate(db,migrations.find(n=>n.startsWith("009")));migrate(db,migrations.find(n=>n.startsWith("010")));migrate(db,migrations.find(n=>n.startsWith("011")));migrate(db,migrations.find(n=>n.startsWith("012")));migrate(db,migrations.find(n=>n.startsWith("013")));migrate(db,migrations.find(n=>n.startsWith("014")));}
  const c=catalogue.category(db,owner,{name:"Cosmetics",reason:"Initial category"}).categories.find(c=>c.name==="Cosmetics");
  const categoryId=c.id;
  const product={productName:"Hand wash",categoryId,variant:"",cost:"20",markup:"25",pricingMode:"auto",manualPrice:"",openingQuantity:10,expiryPolicy:"none",lowStockThreshold:5,reason:"Initial product"};
@@ -134,7 +134,7 @@ test("migration preserves historical discount and customer, never invents old te
  const b={requestId:randomUUID(),lines,confirmed:true,payment:"Cash",discount:"5",customer:"Historical customer"};
  const hash=createHash("sha256").update(JSON.stringify({lines,customer:b.customer,payment:b.payment,discount:500,actor:f.staff.membershipId})).digest("hex");
  f.db.prepare("INSERT INTO business_sales VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run("old","w1",b.requestId,hash,"OLD-INVOICE",f.staff.membershipId,"staff","EMP003",b.customer,b.payment,"GHS",2500,500,2000,2000,new Date().toISOString());
- migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));
+ migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));migrate(f.db,migrations.find(n=>n.startsWith("013")));migrate(f.db,migrations.find(n=>n.startsWith("014")));
  const r=business.checkout(f.db,f.staff,b);
  assert.equal(r.sale.id,"old");assert.equal(r.sale.discount_minor,500);assert.equal(r.sale.customer,b.customer);
  assert.equal(r.sale.cash_received_minor,null);assert.equal(r.sale.change_minor,null);assert.equal(r.sale.total_minor,2000);
@@ -194,7 +194,7 @@ test("cash count uses net cash not tender, excludes card, records difference and
 test("refunds of older sales reduce only the period of refund",t=>{
  const f=fixture(t,{legacySales:true}),i=f.add().items[0],lines=[line(f,i,1)],requestId=randomUUID();
  f.db.prepare("INSERT INTO business_sales VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run("old-day","w1",requestId,"hash","OLD-DAY",f.staff.membershipId,"staff","EMP003","","Cash","GHS",2500,0,2500,2000,future(-2)+"T12:00:00.000Z");
- migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));
+ migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));migrate(f.db,migrations.find(n=>n.startsWith("013")));migrate(f.db,migrations.find(n=>n.startsWith("014")));
  business.refundSale(f.db,f.manager,"old-day",{reason:"Returned later",confirmed:true});
  const prior=business.summary(f.db,f.owner,{from:future(-2),to:future(-2)}),now=business.summary(f.db,f.owner,{from:future(0),to:future(0)});
  assert.equal(prior.revenue,2500);assert.equal(prior.refunds,0);assert.equal(now.revenue,-2500);assert.equal(now.refunds,2500);assert.equal(now.daily[0].revenue,-2500);assert.equal(now.cost,0);

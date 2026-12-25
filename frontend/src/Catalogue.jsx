@@ -1,4 +1,5 @@
-import {useEffect,useState,Fragment} from "react";
+import {BarcodeEditor} from "./Operations";
+import {useEffect,useState,useRef,Fragment} from "react";
 import {api} from "./api";
 import "./Catalogue.css";
 import {printDate} from "./BatchPicking.jsx";
@@ -15,10 +16,10 @@ const nameOf=i=>i.product_name+(i.variant?" · "+i.variant:"");
 const initial=(markup)=>({productName:"",categoryId:"",variant:"",cost:"",markup:decimal(markup),pricingMode:"auto",manualPrice:"",openingQuantity:"",expiryPolicy:"dated",expiryDate:"",shelfLocation:"",lowStockThreshold:"10",archived:"0",reason:""});
 const titles={new:"Add product",variant:"Add variant",edit:"Edit item",category:"Add category",editCategory:"Edit category",stock:"Update stock",remove:"Confirm change",preferences:"Save pricing default"};
 
-export default function Catalogue({role}) {
+export default function Catalogue({role,canStock=true,liveRevision=0,mode="local",initialItemId=null}) {
   const owner=role==="owner";
   const [data,setData]=useState(EMPTY),[tab,setTab]=useState("items"),[search,setSearch]=useState("");
-  const [categoryFilter,setCategoryFilter]=useState(""),[show,setShow]=useState("active"),[page,setPage]=useState(1),[selectedId,setSelectedId]=useState(null),[detailTab,setDetailTab]=useState("summary"),[history,setHistory]=useState(null),[historyError,setHistoryError]=useState(""),[historyVersion,setHistoryVersion]=useState(0);
+  const [categoryFilter,setCategoryFilter]=useState(""),[show,setShow]=useState("active"),[page,setPage]=useState(1),[selectedId,setSelectedId]=useState(initialItemId),[detailTab,setDetailTab]=useState("summary"),[history,setHistory]=useState(null),[historyError,setHistoryError]=useState(""),[historyVersion,setHistoryVersion]=useState(0);
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [form,setForm]=useState(null),[fields,setFields]=useState({}),[events,setEvents]=useState([]),[auditLoading,setAuditLoading]=useState(false);
   const [suppliers,setSuppliers]=useState([]),[supplierError,setSupplierError]=useState(""),[supplierLoading,setSupplierLoading]=useState(false),[supplierRev,setSupplierRev]=useState(0),[correction,setCorrection]=useState(false);
@@ -28,10 +29,12 @@ export default function Catalogue({role}) {
     try{const next=await api("/api/catalogue",{signal});if(!signal?.aborted)setData(next);}
     catch(e){if(!signal?.aborted)setError(e.message);}finally{if(!signal?.aborted)setLoading(false);}
   }
-  useEffect(()=>{const c=new AbortController();reload(c.signal);return()=>c.abort();},[]);
+  const revisionRef=useRef(null);
+  useEffect(()=>{if(form||busy||revisionRef.current===liveRevision)return;revisionRef.current=liveRevision;reload();},[liveRevision,!!form,busy]);
   async function loadAudit(){setAuditLoading(true);setError("");try{setEvents((await api("/api/catalogue/audit")).events);}catch(e){setError(e.message);}finally{setAuditLoading(false);}}
   function selectTab(next){setTab(next);setSelectedId(null);setForm(null);setError("");setNotice("");if(next==="audit")loadAudit();}
   function open(kind,item=null,extra={}){
+    if(!canStock&&["new","variant","edit","stock"].includes(kind)){setError("The owner has restricted stock and item changes.");return;}
     setError("");setNotice("");setCorrection(false);setForm({kind,item,...extra});
     if(kind==="category"||kind==="editCategory")setFields({name:item?.name||"",archived:String(item?.archived||0),reason:""});
     else if(kind==="preferences")setFields({defaultMarkup:decimal(data.preferences.default_markup_bps),reason:""});
@@ -61,7 +64,7 @@ export default function Catalogue({role}) {
     if(reason.length<3){setError("Enter a reason of at least 3 characters.");return;}
     setBusy(true);
     try{
-      let path,method="POST",body={reason},nextTab=tab,success="Saved to this device.";
+      let path,method="POST",body={reason},nextTab=tab,success=mode==="shared"?"Saved to shared database.":"Saved to this device.";
       if(categoryForm){
         path="/api/catalogue/categories";Object.assign(body,{name:fields.name});nextTab="categories";
         if(form.kind==="editCategory"){path+="/"+form.item.id;method="PUT";Object.assign(body,{archived:Number(fields.archived),version:form.item.version});}
@@ -201,6 +204,7 @@ export default function Catalogue({role}) {
           <dl className="inventory-data">{[["Product name",selected.product_name],["Variant",selected.variant||"Standard"],["SKU / item code",selected.sku],["Category",selected.category_name],["Cost price",money(selected.cost_minor,data.currency)],["Selling price",money(selected.price_minor,data.currency)],["Pricing method",selected.pricing_mode==="auto"?decimal(selected.markup_bps)+"% markup · rounded up":"Manual price"],["Low-stock threshold",selected.low_stock_threshold],["Quantity recorded",selected.available??"Not counted"],["Status",badges(selected)]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         </article>
         <aside className="inventory-aside">
+          {!deleted(selected)&&<BarcodeEditor key={selected.id} item={selected} canEdit={canStock} revision={liveRevision}/>}
           <article className="panel inventory-detail-panel"><h2>Stock activity</h2>{historyError?<><p className="catalogue-danger" role="alert">{historyError}</p><button className="secondary-button" onClick={()=>setHistoryVersion(v=>v+1)}>Retry</button></>:currentHistory?<dl className="inventory-data inventory-log-data"><div><dt>Added by</dt><dd>{actor(currentHistory.created)}</dd></div><div><dt>Date added</dt><dd>{localDate(currentHistory.created?.created_at||selected.created_at)}</dd></div><div><dt>Last restocked by</dt><dd>{currentHistory.lastRestock?actor(currentHistory.lastRestock):"No restock recorded"}</dd></div>{currentHistory.lastRestock&&<><div><dt>Last restock</dt><dd>{localDate(currentHistory.lastRestock.created_at)}</dd></div><div><dt>Supplier</dt><dd>{currentHistory.lastRestock.after?.supplier_name||selected.batches?.find(b=>b.id===currentHistory.lastRestock.after?.batch_id)?.supplier_name||"Not specified"}</dd></div></>}</dl>:<p className="muted">Loading stock activity…</p>}<button className="text-link" onClick={()=>setDetailTab("history")}>View stock history →</button></article>
           {owner&&parent&&!selected.category_deleted&&<article className="panel inventory-detail-panel inventory-manage"><h2>Manage this product</h2>{owner&&parent&&!selected.category_deleted&&<>{!parent.deleted&&((!selected.deleted&&siblings.length>1)||Boolean(selected.deleted))&&renderDelete("item",selected,selected.deleted)}{renderDelete("product",parent,parent.deleted)}</>}</article>}
         </aside>
