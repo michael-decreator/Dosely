@@ -64,7 +64,7 @@ function prepareRestore({source,passphrase,dataDir,backupDir,expected,allowDamag
     }
     // Restoring an old backup must not replay emails from a saved queue.
     if(Number(expected.version)>=15){
-     staged.exec("UPDATE email_report_settings SET active=0,daily_next=NULL,weekly_next=NULL,version=version+1; UPDATE email_report_jobs SET status=CASE WHEN attempts>0 THEN 'review' ELSE 'cancelled' END,error='Restored backup; not retried' WHERE status IN ('pending','sending');");
+     staged.exec("UPDATE email_report_settings SET active=0,daily_next=NULL,weekly_next=NULL,version=version+1; UPDATE email_report_jobs SET status=CASE WHEN attempts>0 THEN 'review' ELSE 'cancelled' END,payload_json=NULL,error='Restored backup; not retried' WHERE status IN ('pending','sending');");
     }
     b.verifyIntegrity(staged);
    }finally{staged.close();}

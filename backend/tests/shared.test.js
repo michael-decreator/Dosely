@@ -16,7 +16,7 @@ function dbFor(t,legacy=false,file=":memory:"){
         applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     INSERT INTO app_metadata(key,value) VALUES('schema_version','1');`);
- for(const n of (legacy?expected.legacy.legacy.legacy:expected).files){db.exec(fs.readFileSync(path.join(migrations,n),"utf8"));db.prepare("INSERT INTO schema_migrations(name) VALUES(?)").run(n);}
+ for(const n of (legacy?b.canonicalSchema(migrations,12):expected).files){db.exec(fs.readFileSync(path.join(migrations,n),"utf8"));db.prepare("INSERT INTO schema_migrations(name) VALUES(?)").run(n);}
  const actors={};
  for(const w of ["a","b"]){
   db.prepare("INSERT INTO workspaces(id,name) VALUES(?,?)").run(w,"Test "+w);
@@ -79,7 +79,7 @@ test("expense retry cannot double count, different content conflicts",t=>{
 test("existing Phase 13 backup is verifiable and upgrades only on staged restore",t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dosely14-test-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const {db}=dbFor(t,true,path.join(dir,"old.sqlite"));
- const backupDir=path.join(dir,"backups"),record=b.createSnapshot(db,backupDir,expected.legacy.legacy.legacy);
+ const backupDir=path.join(dir,"backups"),record=b.createSnapshot(db,backupDir,b.canonicalSchema(migrations,12));
  const source=path.join(backupDir,record.id),original=fs.readFileSync(source);
  assert.equal(b.inspectSnapshot(source,expected).schemaVersion,"12");
  const dataDir=path.join(dir,"restored"),plan=prepareRestore({source,dataDir,backupDir,expected});plan.apply();plan.close();

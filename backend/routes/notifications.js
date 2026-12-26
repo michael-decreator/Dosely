@@ -25,6 +25,6 @@ router.get("/",handle((req,res)=>res.json({status:"success",...reports.getSettin
 router.put("/settings",limit,handle(async(req,res)=>res.json({status:"success",...await confirmed(req,(a,email)=>reports.save(db,a,req.body,email))})));
 router.post("/send",limit,handle(async(req,res)=>{
  const id=await confirmed(req,(a,email)=>reports.manual(db,a,req.body?.kind,req.body?.requestId,email));
- res.status(202).json({status:"success",id,message:"Email queued. Check delivery history for provider acceptance."});
+ res.status(202).json({status:"success",id,message:"Email queued. Check the latest email status and your inbox."});
 }));
 module.exports=router;

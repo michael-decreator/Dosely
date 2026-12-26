@@ -8,7 +8,7 @@ router.use((req,res,next)=>{res.set("Cache-Control","no-store");next();});
 router.use(requireAuth);
 router.get("/status",(req,res)=>{
  const w=req.auth.workspace.id;
- res.json({status:"success",mode:process.env.DOSELY_PUBLIC_ORIGIN?"shared":"local",permissions:s.access(db,req.auth),role:req.auth.user.role,revision:db.prepare("SELECT revision FROM workspace_revision WHERE workspace_id=?").get(w)?.revision||0,serverTime:new Date().toISOString(),currency:db.prepare("SELECT currency FROM workspace_settings WHERE workspace_id=?").get(w)?.currency||"GHS"});
+ res.json({status:"success",mode:require("../services/tenantStore").enabled()?(require("../services/tenantStore").preview()?"saas-preview":"saas"):process.env.DOSELY_PUBLIC_ORIGIN?"shared":"local",permissions:s.access(db,req.auth),role:req.auth.user.role,revision:db.prepare("SELECT revision FROM workspace_revision WHERE workspace_id=?").get(w)?.revision||0,serverTime:new Date().toISOString(),currency:db.prepare("SELECT currency FROM workspace_settings WHERE workspace_id=?").get(w)?.currency||"GHS"});
 });
 router.use(requireRole("owner"));
 router.get("/permissions",(req,res)=>res.json({status:"success",employees:s.directory(db,req.auth),capabilities:s.permissions}));

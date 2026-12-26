@@ -10,7 +10,7 @@ const migrate=(db,file)=>db.exec(readFileSync(path.join(migrationDir,file),"utf8
 function fixture(t,{legacy=false,priorStock=false}={}){
  const db=new DatabaseSync(":memory:");t.after(()=>db.close());
  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE app_metadata(key TEXT PRIMARY KEY,value TEXT); INSERT INTO app_metadata VALUES('schema_version','1');");
- for(const name of migrations.filter(n=>!n.startsWith("006")&&!n.startsWith("007")&&!n.startsWith("008")&&!n.startsWith("009")&&!n.startsWith("010")&&!n.startsWith("011")&&!n.startsWith("012")&&!n.startsWith("013")&&!n.startsWith("014")&&!n.startsWith("015")))migrate(db,name);
+ for(const name of migrations.filter(n=>!n.startsWith("006")&&!n.startsWith("007")&&!n.startsWith("008")&&!n.startsWith("009")&&!n.startsWith("010")&&!n.startsWith("011")&&!n.startsWith("012")&&!n.startsWith("013")&&!n.startsWith("014")&&!n.startsWith("015")&&!n.startsWith("016")))migrate(db,name);
  const create=(w,role,id,employeeId)=>{
   db.prepare("INSERT OR IGNORE INTO workspaces(id,name) VALUES(?,?)").run(w,w);
   db.prepare("INSERT INTO users(id,full_name,email,password_hash) VALUES(?,?,?,?)").run(id,role,id+"@example.test","fixture");

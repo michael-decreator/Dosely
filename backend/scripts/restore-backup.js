@@ -4,7 +4,8 @@ const fs=require("node:fs"),path=require("node:path"),net=require("node:net"),re
 const {Writable}=require("node:stream");
 const {acquireDeviceLock}=require("../services/deviceLock");
 const b=require("../services/backup"),{prepareRestore}=require("../services/restore");
-const root=path.join(__dirname,".."),dataDir=path.join(root,"data"),backupDir=path.join(root,"backups");
+const root=path.join(__dirname,"..");
+const tenant=require("../services/tenantStore");
 function reservePort(){
  return new Promise((resolve,reject)=>{
   const server=net.createServer(socket=>socket.end());
@@ -20,16 +21,22 @@ async function askHidden(prompt){
  try{return await rl.question("");}finally{rl.close();process.stdout.write("\n");}
 }
 async function main(){
- const args=process.argv.slice(2),allowDamaged=args.includes("--damaged"),sources=args.filter(v=>v!=="--damaged");
+ const args=process.argv.slice(2),allowDamaged=args.includes("--damaged");
+ const idx=args.indexOf("--workspace"),workspace=idx>=0?args[idx+1]:null;
+ if(idx>=0)args.splice(idx,2);
+ if(tenant.enabled()!==Boolean(workspace)|| (workspace&&!tenant.exists(workspace)))throw new Error("SaaS restore requires --workspace with an existing verified tenant UUID and the same SaaS environment as the stopped server.");
+ const dataDir=workspace?tenant.tenantDir(workspace):path.join(root,"data"),backupDir=workspace?path.join(dataDir,"backups"):path.join(root,"backups");
+ const sources=args.filter(v=>v!=="--damaged");
  if(sources.length!==1||!process.stdin.isTTY)throw new Error('Usage: node scripts/restore-backup.js "/path/to/backup.doselybackup" [--damaged]. Run from an interactive terminal.');
  const source=path.resolve(sources[0]);b.regularFile(source);
  let release,port,plan,passphrase;
  try{
-  port=await reservePort();release=acquireDeviceLock(dataDir);
+  port=await reservePort();release=acquireDeviceLock(workspace?tenant.root():dataDir);
   if(b.isEncrypted(source))passphrase=await askHidden("Backup passphrase (hidden): ");
   const expected=b.canonicalSchema(path.join(root,"migrations"));
   plan=prepareRestore({source,passphrase,dataDir,backupDir,expected,allowDamaged});passphrase=undefined;
   const {summary:s,current,damaged}=plan;
+  if(workspace&&s.workspace.id!==workspace)throw new Error("Backup belongs to a different pharmacy. Restore refused.");
   console.log("\nVerified backup");
   console.log("Business:",s.workspace.name,"("+s.workspace.id+")");
   console.log("Created:",s.createdAt,"| Schema:",s.schemaVersion);

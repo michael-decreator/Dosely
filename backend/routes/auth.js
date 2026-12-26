@@ -1,4 +1,5 @@
 const express = require("express");
+const tenant = require("../services/tenantStore");
 
 const { rateLimit } = require("express-rate-limit");
 
@@ -150,7 +151,7 @@ router.post("/register", authLimiter, async (req, res) => {
 
         const supabase = createSupabaseClient();
 
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
             email: email.trim().toLowerCase(),
             password,
 
@@ -183,6 +184,10 @@ router.post("/register", authLimiter, async (req, res) => {
         }
 
 
+        if(tenant.enabled() && data?.session){
+            await supabase.auth.signOut({scope:"local"});
+            return res.status(503).json({status:"error",message:"Email confirmation must be enabled. Contact support."});
+        }
         return res.status(202).json({
             status: "success",
             message: "Check your email for confirmation, then log in."
@@ -272,6 +277,7 @@ router.post("/login", authLimiter, async (req, res) => {
         signedIn = true;
 
         const user = data.user;
+        if(tenant.enabled() && !user?.email_confirmed_at) return res.status(401).json({status:"error",message:"Verify your email before signing in."});
 
 
         // Retrieve membership
@@ -385,6 +391,8 @@ router.post("/login", authLimiter, async (req, res) => {
         const settings = settingsResult.data;
 
 
+        if(tenant.enabled() && (membership.user_id!==user.id || membership.status!=="active" || !["owner","manager","staff"].includes(membership.role) || workspace.id!==membership.workspace_id || profile.id!==user.id || settings.workspace_id!==workspace.id)) throw new Error("Cloud workspace identity mismatch.");
+
         // Keep cosmetic email branding aligned with the verified workspace.
         // This metadata is never used to grant membership or authorize a request.
         if (user.user_metadata?.dosely_workspace_name !== workspace.name) {
@@ -393,32 +401,20 @@ router.post("/login", authLimiter, async (req, res) => {
             } catch { /* Branding is optional; never block a valid login. */ }
         }
 
-        // Hash the password for future offline verification
-
-        const passwordHash = await hashPassword(password);
-
-
-        // Save the verified account to SQLite
-
-        saveVerifiedAccount({
-            user,
-            profile,
-            membership,
-            workspace,
-            settings,
-            passwordHash
-        });
-
-
-        // Revoke any previous browser session
-
-        destroySession(req.cookies?.[COOKIE_NAME]);
-
-
-        // Generate a new local session
-
-        const token = createSession(membership.id);
-
+        // SaaS never stores password hashes; authentication always uses Supabase.
+        const passwordHash = tenant.enabled() ? "ONLINE_LOGIN_REQUIRED" : await hashPassword(password);
+        const issueSession = () => {
+            saveVerifiedAccount({user,profile,membership,workspace,settings,passwordHash});
+            return createSession(membership.id);
+        };
+        let token;
+        if(tenant.enabled()){
+            destroySession(req.cookies?.[COOKIE_NAME]);
+            token=tenant.runVerified(workspace.id,issueSession);
+        }else{
+            destroySession(req.cookies?.[COOKIE_NAME]);
+            token=issueSession();
+        }
 
         // Store the token in an HTTP-only cookie
 

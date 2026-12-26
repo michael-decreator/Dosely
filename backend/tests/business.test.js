@@ -12,7 +12,7 @@ const migrate=(db,file)=>db.exec(readFileSync(path.join(migrationDir,file),"utf8
 function fixture(t,{legacy=false,priorStock=false,legacySales=false}={}){
  const db=new DatabaseSync(":memory:");t.after(()=>db.close());
  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE app_metadata(key TEXT PRIMARY KEY,value TEXT); INSERT INTO app_metadata VALUES('schema_version','1');");
- for(const name of migrations.filter(n=>!n.startsWith("006")&&!n.startsWith("007")&&!n.startsWith("008")&&!n.startsWith("009")&&!n.startsWith("010")&&!n.startsWith("011")&&!n.startsWith("012")&&!n.startsWith("013")&&!n.startsWith("014")&&!n.startsWith("015")))migrate(db,name);
+ for(const name of migrations.filter(n=>!n.startsWith("006")&&!n.startsWith("007")&&!n.startsWith("008")&&!n.startsWith("009")&&!n.startsWith("010")&&!n.startsWith("011")&&!n.startsWith("012")&&!n.startsWith("013")&&!n.startsWith("014")&&!n.startsWith("015")&&!n.startsWith("016")))migrate(db,name);
  const create=(w,role,id,employeeId)=>{
   db.prepare("INSERT OR IGNORE INTO workspaces(id,name) VALUES(?,?)").run(w,w);
   db.prepare("INSERT INTO users(id,full_name,email,password_hash) VALUES(?,?,?,?)").run(id,role,id+"@example.test","fixture");
@@ -37,7 +37,7 @@ function fixture(t,{legacy=false,priorStock=false,legacySales=false}={}){
  }
  migrate(db,migrations.find(n=>n.startsWith("007")));
  migrate(db,migrations.find(n=>n.startsWith("008")));
- if(!legacySales){migrate(db,migrations.find(n=>n.startsWith("009")));migrate(db,migrations.find(n=>n.startsWith("010")));migrate(db,migrations.find(n=>n.startsWith("011")));migrate(db,migrations.find(n=>n.startsWith("012")));migrate(db,migrations.find(n=>n.startsWith("013")));migrate(db,migrations.find(n=>n.startsWith("014")));}
+ if(!legacySales){migrate(db,migrations.find(n=>n.startsWith("009")));migrate(db,migrations.find(n=>n.startsWith("010")));migrate(db,migrations.find(n=>n.startsWith("011")));migrate(db,migrations.find(n=>n.startsWith("012")));migrate(db,migrations.find(n=>n.startsWith("013")));migrate(db,migrations.find(n=>n.startsWith("014")));migrate(db,migrations.find(n=>n.startsWith("015")));migrate(db,migrations.find(n=>n.startsWith("016")));}
  const c=catalogue.category(db,owner,{name:"Cosmetics",reason:"Initial category"}).categories.find(c=>c.name==="Cosmetics");
  const categoryId=c.id;
  const product={productName:"Hand wash",categoryId,variant:"",cost:"20",markup:"25",pricingMode:"auto",manualPrice:"",openingQuantity:10,expiryPolicy:"none",lowStockThreshold:5,reason:"Initial product"};
@@ -134,7 +134,7 @@ test("migration preserves historical discount and customer, never invents old te
  const b={requestId:randomUUID(),lines,confirmed:true,payment:"Cash",discount:"5",customer:"Historical customer"};
  const hash=createHash("sha256").update(JSON.stringify({lines,customer:b.customer,payment:b.payment,discount:500,actor:f.staff.membershipId})).digest("hex");
  f.db.prepare("INSERT INTO business_sales VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run("old","w1",b.requestId,hash,"OLD-INVOICE",f.staff.membershipId,"staff","EMP003",b.customer,b.payment,"GHS",2500,500,2000,2000,new Date().toISOString());
- migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));migrate(f.db,migrations.find(n=>n.startsWith("013")));migrate(f.db,migrations.find(n=>n.startsWith("014")));
+ migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));migrate(f.db,migrations.find(n=>n.startsWith("013")));migrate(f.db,migrations.find(n=>n.startsWith("014")));migrate(f.db,migrations.find(n=>n.startsWith("015")));migrate(f.db,migrations.find(n=>n.startsWith("016")));
  const r=business.checkout(f.db,f.staff,b);
  assert.equal(r.sale.id,"old");assert.equal(r.sale.discount_minor,500);assert.equal(r.sale.customer,b.customer);
  assert.equal(r.sale.cash_received_minor,null);assert.equal(r.sale.change_minor,null);assert.equal(r.sale.total_minor,2000);
@@ -194,8 +194,83 @@ test("cash count uses net cash not tender, excludes card, records difference and
 test("refunds of older sales reduce only the period of refund",t=>{
  const f=fixture(t,{legacySales:true}),i=f.add().items[0],lines=[line(f,i,1)],requestId=randomUUID();
  f.db.prepare("INSERT INTO business_sales VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run("old-day","w1",requestId,"hash","OLD-DAY",f.staff.membershipId,"staff","EMP003","","Cash","GHS",2500,0,2500,2000,future(-2)+"T12:00:00.000Z");
- migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));migrate(f.db,migrations.find(n=>n.startsWith("013")));migrate(f.db,migrations.find(n=>n.startsWith("014")));
+ migrate(f.db,migrations.find(n=>n.startsWith("009")));migrate(f.db,migrations.find(n=>n.startsWith("010")));migrate(f.db,migrations.find(n=>n.startsWith("011")));migrate(f.db,migrations.find(n=>n.startsWith("012")));migrate(f.db,migrations.find(n=>n.startsWith("013")));migrate(f.db,migrations.find(n=>n.startsWith("014")));migrate(f.db,migrations.find(n=>n.startsWith("015")));migrate(f.db,migrations.find(n=>n.startsWith("016")));
  business.refundSale(f.db,f.manager,"old-day",{reason:"Returned later",confirmed:true});
  const prior=business.summary(f.db,f.owner,{from:future(-2),to:future(-2)}),now=business.summary(f.db,f.owner,{from:future(0),to:future(0)});
  assert.equal(prior.revenue,2500);assert.equal(prior.refunds,0);assert.equal(now.revenue,-2500);assert.equal(now.refunds,2500);assert.equal(now.daily[0].revenue,-2500);assert.equal(now.cost,0);
+});
+
+test("verified refund restores exact expiring stock, clears empty alert, reverses cost, and cannot duplicate",t=>{
+ const f=fixture(t);let a=f.add({expiryPolicy:"dated",expiryDate:future(7),openingQuantity:4}).items[0];
+ a=f.stock(a,"receipt",6,f.owner,"22",{expiryDate:future(60)}).items[0];
+ const b=f.add({productName:"Soap",openingQuantity:3}).items.find(i=>i.product_name==="Soap");
+ const s=business.checkout(f.db,f.staff,body([line(f,a,10),line(f,b,3)]));
+ const current=()=>catalogue.list(f.db,f.owner).items.find(i=>i.id===a.id);
+ const alerts=require("../services/alerts").getAlerts;
+ assert.equal(current().available,0);
+ assert.equal(alerts(f.db,f.staff,{kind:"stock"}).counts.stock,2);
+ const history=business.sales(f.db,f.staff,{search:"Soap"}).rows[0];
+ assert.deepEqual(history.products.map(p=>[p.name,p.quantity]),[["Hand wash",10],["Soap",3]]);
+ assert.equal(business.sales(f.db,f.other).rows.length,0);
+ assert.equal(business.sales(f.db,f.staff,{search:a.sku}).count,1);
+ const payload={reason:"Cancelled at counter",confirmed:true,returnToStock:true,stockConfirmed:true};
+ assert.throws(()=>business.refundSale(f.db,f.manager,s.sale.id,{...payload,stockConfirmed:false}),{status:400});
+ assert.throws(()=>business.refundSale(f.db,f.staff,s.sale.id,payload),{status:403});
+ assert.throws(()=>business.refundSale(f.db,f.other,s.sale.id,payload),{status:404});
+ const r=business.refundSale(f.db,f.manager,s.sale.id,payload);
+ assert.equal(r.refund.stock_returned,1);
+ assert.deepEqual(current().batches.map(b=>[b.quantity,b.received_quantity,b.expiry_date,b.unit_cost_minor]),[[4,4,future(7),2000],[6,6,future(60),2200]]);
+ assert.equal(current().available,10);
+ assert.equal(alerts(f.db,f.staff,{kind:"stock"}).counts.stock,0);
+ assert.equal(alerts(f.db,f.staff,{kind:"expiry"}).rows[0].quantity,4);
+ assert.equal(alerts(f.db,f.staff,{kind:"refunds"}).rows[0].stock_returned,1);
+ assert.equal(business.sales(f.db,f.owner).rows[0].stock_returned,1);
+ assert.equal(business.summary(f.db,f.owner).cost,0);assert.equal(business.summary(f.db,f.owner).net_profit,0);
+ assert.equal(catalogue.itemHistory(f.db,f.owner,a.id).events.filter(e=>e.action==="stock_refund_return").length,2);
+ assert.equal(business.refundSale(f.db,f.manager,s.sale.id,payload).refund.id,r.refund.id);
+ assert.equal(current().available,10);
+});
+test("ineligible stock cannot be restored; full rollback and refund-only still works",t=>{
+ const f=fixture(t),a=f.add().items[0],b=f.add({productName:"Soap"}).items.find(i=>i.product_name==="Soap");
+ const s=business.checkout(f.db,f.staff,body([line(f,a,2),line(f,b,1)]));
+ const stock=()=>catalogue.list(f.db,f.owner).items.find(i=>i.id===a.id).available;
+ f.db.prepare("UPDATE catalogue_items SET archived=1 WHERE id=?").run(b.id);
+ const payload={reason:"Cancelled sale",confirmed:true,returnToStock:true,stockConfirmed:true};
+ assert.throws(()=>business.refundSale(f.db,f.owner,s.sale.id,payload),{status:409});
+ assert.equal(stock(),8);assert.equal(business.invoice(f.db,f.owner,s.sale.id).refund,null);
+ const r=business.refundSale(f.db,f.owner,s.sale.id,{...payload,returnToStock:false});
+ assert.equal(r.refund.stock_returned,0);assert.equal(stock(),8);
+ assert.equal(business.refundSale(f.db,f.owner,s.sale.id,payload).refund.stock_returned,0);
+ assert.equal(stock(),8);
+});
+test("manager denied stock permission cannot restore stock through refunds",t=>{
+ const f=fixture(t),i=f.add().items[0],s=business.checkout(f.db,f.staff,body([line(f,i,2)]));
+ f.db.prepare("INSERT INTO employee_permissions(workspace_id,membership_id,denied_json,version,updated_at) VALUES(?,?,?,1,?)").run(f.owner.workspace.id,f.manager.membershipId,'["stock"]',new Date().toISOString());
+ const payload={reason:"Cancelled sale",confirmed:true,returnToStock:true,stockConfirmed:true};
+ assert.throws(()=>business.refundSale(f.db,f.manager,s.sale.id,payload),{status:403});
+ assert.equal(business.refundSale(f.db,f.manager,s.sale.id,{...payload,returnToStock:false}).refund.stock_returned,0);
+});
+test("old refund records survive migration without silently restocking past sales",t=>{
+ const f=fixture(t,{legacySales:true});
+ for(const n of migrations.filter(n=>Number(n.slice(0,3))>=9&&Number(n.slice(0,3))<=15))migrate(f.db,n);
+ const i=f.add().items[0];
+ // Genuine historic rows, created before the new refund stock column existed.
+ const id=randomUUID(),stamp=new Date().toISOString();
+ f.db.prepare("INSERT INTO business_sales(id,workspace_id,request_id,request_hash,invoice,actor_membership_id,actor_name,actor_employee_id,customer,payment,currency,subtotal_minor,discount_minor,total_minor,cost_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id,"w1","request-"+id,"hash","OLD-"+id,f.staff.membershipId,"staff","EMP003","","Card","GHS",2500,0,2500,2000,stamp);
+ f.db.prepare("INSERT INTO business_refunds(id,workspace_id,sale_id,actor_membership_id,actor_name,actor_employee_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)").run(randomUUID(),"w1",id,f.owner.membershipId,"owner","EMP001","Historical refund",stamp);
+ migrate(f.db,migrations.find(n=>n.startsWith("016")));
+ assert.equal(business.invoice(f.db,f.owner,id).refund.stock_returned,0);
+ assert.equal(catalogue.list(f.db,f.owner).items[0].available,i.available);
+ assert.equal(business.summary(f.db,f.owner).cost,2000);
+ assert.throws(()=>f.db.prepare("UPDATE business_refunds SET stock_returned=1").run(),/append only/);
+});
+test("a product that expires after checkout cannot be returned to sellable stock",t=>{
+ const f=fixture(t),i=f.add({expiryPolicy:"dated",expiryDate:future(1)}).items[0];
+ const s=business.checkout(f.db,f.staff,body([line(f,i,3)]));
+ t.mock.timers.enable({apis:["Date"],now:Date.now()+2*86400000});
+ const payload={reason:"Late return",confirmed:true,returnToStock:true,stockConfirmed:true};
+ assert.throws(()=>business.refundSale(f.db,f.owner,s.sale.id,payload),{status:409});
+ assert.equal(business.invoice(f.db,f.owner,s.sale.id).refund,null);
+ const item=catalogue.list(f.db,f.owner).items[0];assert.equal(item.available,7);assert.equal(item.sellable,0);
+ assert.equal(business.refundSale(f.db,f.owner,s.sale.id,{...payload,returnToStock:false}).refund.stock_returned,0);
 });

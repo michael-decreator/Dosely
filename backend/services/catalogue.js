@@ -417,6 +417,29 @@ function consumeSale(db,auth,line,invoice) {
     db.prepare("UPDATE catalogue_items SET version=version+1,updated_at=CURRENT_TIMESTAMP WHERE workspace_id=? AND id=?").run(w,id);
     return {name:plan.item.product_name+(plan.item.variant?" · "+plan.item.variant:""),sku:item.sku,quantity:line.quantity,unitPriceMinor:item.price_minor,cost:unknown?null:cost,picks};
 }
+// Caller holds the original refund transaction. Restore the exact sold stock
+// records, never create a new receipt or overwrite a later expiry.
+function restoreRefundStock(db,auth,line,picks,invoice) {
+    const w=ctx(auth),item=get(db,"catalogue_items",w,line.item_id);
+    const product=get(db,"catalogue_products",w,item.product_id);
+    if(item.deleted||item.archived||product.deleted)conflict("Restore the product before returning stock, or record a refund only.");
+    activeCategory(db,w,product.category_id);
+    const before=stockBalance(db,w,item.id).available;
+    if(!Number.isSafeInteger(line.quantity)||line.quantity<=0||before===null||before+line.quantity>100000000)
+        conflict("Cannot safely restore this stock. Record a refund only.");
+    if(!picks.length||picks.reduce((n,p)=>n+p.quantity,0)!==line.quantity||new Set(picks.map(p=>p.stock_id)).size!==picks.length)
+        conflict("Original stock allocation is unavailable. Record a refund only.");
+    for(const p of picks){
+        const b=get(db,"catalogue_batches",w,p.stock_id);
+        if(b.item_id!==item.id||b.expiry_date!==p.expiry_date||b.unit_cost_minor!==p.unit_cost_minor||
+           !["valid","expiring","non_expiring"].includes(batchState(b,dayNow()))||
+           !Number.isSafeInteger(p.quantity)||p.quantity<=0||b.quantity+p.quantity>100000000)
+            conflict("Original stock is expired, unverified or changed. Record a refund only.");
+        db.prepare("UPDATE catalogue_batches SET quantity=quantity+? WHERE workspace_id=? AND id=?").run(p.quantity,w,b.id);
+        recordMovement(db,auth,item,"adjustment",p.quantity,null,"Refund "+invoice,b,"refund_return");
+    }
+    db.prepare("UPDATE catalogue_items SET version=version+1,updated_at=CURRENT_TIMESTAMP WHERE workspace_id=? AND id=?").run(w,item.id);
+}
 // Counts are grouped by printed expiry. Decreases use earliest receipt.
 // Increases are safe only when receipt cost is unambiguous.
 function reconcileCount(db,auth,id,body) {
@@ -467,4 +490,4 @@ function receivePurchaseLine(db,auth,id,body){
     db.prepare("UPDATE catalogue_items SET version=version+1,updated_at=CURRENT_TIMESTAMP WHERE workspace_id=? AND id=?").run(w,id);
     return {batch,quantity,cost,name:p.name+(item.variant?" · "+item.variant:""),sku:item.sku};
 }
-module.exports={receivePurchaseLine,consumeSale,reconcileCount,CatalogueError,list,category,createItem,updateItem,audit,decimal,setPreferences,stock,remove,pickItems,pickPlan,itemHistory};
+module.exports={receivePurchaseLine,consumeSale,restoreRefundStock,reconcileCount,CatalogueError,list,category,createItem,updateItem,audit,decimal,setPreferences,stock,remove,pickItems,pickPlan,itemHistory};

@@ -1,3 +1,4 @@
+import { Select, MetricIcon } from "./UI";
 import { useEffect, useMemo, useState } from "react";
 import { api, passwordError } from "./api";
 import "./Employees.css";
@@ -145,9 +146,9 @@ export default function Employees({ initialTab = "employees" }) {
         {(form.kind === "invite" || form.kind === "update") && <>
           <Field label="Full name" name="fullName" required minLength={2} maxLength={120} defaultValue={form.item?.fullName || ""}/>
           {form.kind === "invite" && <Field label="Employee email" name="email" type="email" required autoComplete="off"/>}
-          <Field label="Role"><select name="role" defaultValue={form.item?.role || "staff"}><option value="staff">Staff</option><option value="manager">Manager</option></select></Field>
+          <Field label="Role"><Select name="role" defaultValue={form.item?.role || "staff"}><option value="staff">Staff</option><option value="manager">Manager</option></Select></Field>
         </>}
-        {form.kind === "update" && <Field label="Account status"><select name="status" defaultValue={form.item.status}><option value="active">Active</option><option value="suspended">Suspended</option></select></Field>}
+        {form.kind === "update" && <Field label="Account status"><Select name="status" defaultValue={form.item.status}><option value="active">Active</option><option value="suspended">Suspended</option></Select></Field>}
         {form.kind !== "refresh" && <Field label="Reason for change"><textarea name="reason" required minLength={3} maxLength={500} rows={3} placeholder="Explain why this change is needed."/></Field>}
         <Field label="Your owner password" name="password" type="password" required autoComplete="current-password" />
         <p className="muted">Changes require an internet connection and your current owner password.</p>
@@ -163,9 +164,9 @@ export default function Employees({ initialTab = "employees" }) {
 
     {directory.snapshot && <>
       <div className="summary-grid">
-        <article className="panel summary-panel"><p>Team members</p><strong>{employees.length}</strong><span>Includes the owner</span></article>
-        <article className="panel summary-panel"><p>Active accounts</p><strong className="positive">{employees.filter(e=>e.status==="active").length}</strong><span>Last verified directory</span></article>
-        <article className="panel summary-panel"><p>Pending invitations</p><strong>{invitations.filter(i=>i.status==="pending" && Date.parse(i.expiresAt)>Date.now()).length}</strong><span>Awaiting acceptance</span></article>
+        <article className="panel summary-panel"><MetricIcon label="Team members"/><p>Team members</p><strong>{employees.length}</strong><span>Includes the owner</span></article>
+        <article className="panel summary-panel"><MetricIcon label="Active accounts"/><p>Active accounts</p><strong className="positive">{employees.filter(e=>e.status==="active").length}</strong><span>Last verified directory</span></article>
+        <article className="panel summary-panel"><MetricIcon label="Pending invitations"/><p>Pending invitations</p><strong>{invitations.filter(i=>i.status==="pending" && Date.parse(i.expiresAt)>Date.now()).length}</strong><span>Awaiting acceptance</span></article>
       </div>
       <section className="panel employee-table-panel">
         <nav className="employee-tabs" aria-label="Employee sections">
@@ -176,8 +177,8 @@ export default function Employees({ initialTab = "employees" }) {
         {tab !== "activity" && <div className="employee-filters">
           <input aria-label="Search employees" type="search" placeholder="Search name, email or ID" value={query} onChange={e=>setQuery(e.target.value)}/>
           {tab==="employees" && <>
-            <select aria-label="Filter by role" value={roleFilter} onChange={e=>setRoleFilter(e.target.value)}><option value="all">All roles</option><option value="owner">Owner</option><option value="manager">Manager</option><option value="staff">Staff</option></select>
-            <select aria-label="Filter by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="pending">Pending</option><option value="deactivated">Deactivated</option></select>
+            <Select aria-label="Filter by role" value={roleFilter} onChange={e=>setRoleFilter(e.target.value)}><option value="all">All roles</option><option value="owner">Owner</option><option value="manager">Manager</option><option value="staff">Staff</option></Select>
+            <Select aria-label="Filter by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="pending">Pending</option><option value="deactivated">Deactivated</option></Select>
           </>}
         </div>}
 

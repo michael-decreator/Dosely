@@ -1,0 +1,63 @@
+.ds-search-field{min-width:0;position:relative}
+.ds-search-field>label{font-size:.85rem;font-weight:650;color:#263d39}
+.ds-picker{position:relative;min-width:0}
+.ds-picker-control{position:relative;display:flex;align-items:center;min-width:0}
+.ds-picker-control input[role=combobox]{width:100%;min-width:0;padding-left:36px!important;padding-right:62px!important;background:#fff;min-height:44px}
+.ds-picker-control input:disabled{background:#f0f3f2}
+.ds-search-symbol{position:absolute;left:14px;top:50%;transform:translateY(-55%);width:13px;height:13px;border:1.7px solid #6b827c;border-radius:50%;pointer-events:none}
+.ds-search-symbol:after{content:"";position:absolute;right:-5px;bottom:-3px;width:6px;height:1.7px;background:#6b827c;transform:rotate(47deg)}
+.ds-picker-chevron{position:absolute;right:13px;color:#607771;font-size:19px;pointer-events:none}
+.ds-picker-clear{position:absolute;right:33px;border:0;background:none;color:#526e65;font-size:20px;cursor:pointer;line-height:1;padding:4px 6px;border-radius:5px}
+.ds-picker-clear:hover,.ds-picker-clear:focus-visible{background:#e4f0eb}
+.ds-suggestions{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:40;border:1px solid #cfdfda;border-radius:12px;background:#fff;box-shadow:0 14px 28px #183b3024;overflow:hidden}
+.ds-suggestion-header{padding:9px 12px;font-size:11px;color:#6c827c;background:#f3f8f6;font-weight:650}
+.ds-suggestions ul{list-style:none;margin:0;padding:4px;max-height:min(300px,40vh);overflow-y:auto}
+.ds-suggestions li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 10px;border-radius:7px;cursor:pointer;color:#243b34}
+.ds-suggestions li.highlighted,.ds-suggestions li:hover{background:#edf6f2}
+.ds-suggestions li[aria-selected=true]{background:#ddefe7;box-shadow:inset 3px 0 #16836c}
+.ds-suggestions li strong{font-weight:650;font-size:14px;overflow-wrap:anywhere}
+.ds-suggestions li small{display:block;color:#687e75;font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.ds-suggestions li b{font-size:12px;color:#11775f;white-space:nowrap}
+.ds-picker-empty{margin:0;padding:14px;color:#667d74;font-size:13px}
+.ds-picker-none{border:0;border-top:1px solid #e2eae6;background:#fff;text-align:left;width:100%;padding:11px 14px;color:#27725c;cursor:pointer}
+.ds-picker-none:hover{background:#edf6f2}
+.ds-analytics-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0;align-items:start}
+.ds-chart-card{min-width:0;overflow:hidden}
+.ds-chart-title{flex-wrap:wrap;gap:10px!important;align-items:flex-start!important}
+.ds-chart-title small{display:block;margin-top:5px;line-height:1.45;max-width:430px}
+.ds-chart-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.ds-chart-tabs button{font:inherit;font-size:12px;font-weight:650;color:#56746a;background:#f1f5f3;border:1px solid #dce7e2;padding:8px 10px;border-radius:8px;cursor:pointer}
+.ds-chart-tabs button[aria-pressed=true]{color:#106b56;background:#e2f1e9;border-color:#b8ddcc}
+.ds-chart-tabs button:hover{border-color:#7cb49f}
+.ds-plot-summary{min-height:56px;padding:12px 14px;border-radius:10px;background:#f4f8f6;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;color:#24483b}
+.ds-plot-summary>strong{font-size:13px}.ds-plot-summary>div{display:flex;flex-wrap:wrap;gap:12px}
+.ds-plot-summary span{font-size:11px;display:flex;align-items:center;gap:5px}
+.ds-plot-summary i,.ds-payment-list i{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
+.ds-plot-svg{width:100%;height:auto;display:block;min-height:150px;margin-top:12px;overflow:visible}
+.ds-plot-svg text{font-size:10px;fill:#72847f; font-family:inherit}
+.ds-chart-scrubber{display:flex;align-items:center;gap:12px;color:#5b746b;font-size:11px;margin:0 0 12px}
+.ds-chart-scrubber input[type=range]{flex:1;min-width:0;accent-color:#16836c;padding:0!important;min-height:20px;border:0!important;box-shadow:none!important}
+.ds-donut-layout{display:grid;grid-template-columns:minmax(105px,155px) minmax(0,1fr);gap:16px;align-items:center}
+.ds-donut{position:relative;aspect-ratio:1}
+.ds-donut svg{display:block;width:100%;height:100%}
+.ds-donut>div{position:absolute;inset:24%;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;pointer-events:none}
+.ds-donut strong{font-size:clamp(16px,2vw,26px);color:#1c483a}
+.ds-donut small{font-size:10px;color:#6c827a}
+.ds-payment-list,.ds-ranks{display:flex;flex-direction:column;gap:7px;min-width:0}
+.ds-payment-list button,.ds-ranks button{font:inherit;text-align:left;background:#fff;border:1px solid #e4ebe7;border-radius:9px;cursor:pointer;padding:10px;color:#274439;min-width:0}
+.ds-payment-list button{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.ds-payment-list button:hover,.ds-ranks button:hover,.ds-payment-list button[aria-pressed=true],.ds-ranks button[aria-pressed=true]{background:#f0f7f4;border-color:#a3cbbb}
+.ds-payment-list button span{font-size:12px}.ds-payment-list button i{margin-right:6px}
+.ds-payment-list small,.ds-ranks small{display:block;color:#75867d;font-size:11px;margin-top:3px}
+.ds-payment-list b,.ds-ranks strong{font-size:12px;color:#174f3e;white-space:nowrap}
+.ds-chart-readout{padding:12px;background:#f0f7f3;border-radius:8px;color:#446c5b;font-size:12px;margin-top:12px}
+.ds-chart-note{font-size:12px;line-height:1.5}
+.ds-ranks button>div{display:flex;justify-content:space-between;align-items:start;gap:12px;font-size:13px}
+.ds-ranks button>div span{min-width:0;overflow-wrap:anywhere}
+.ds-rank-track{display:block;height:6px;border-radius:6px;background:#eaf1ed;margin-top:9px;overflow:hidden}
+.ds-rank-track i{display:block;height:100%;background:#27856d;border-radius:6px}
+.ds-rank-track i.negative{background:#bd6262!important}
+.ds-rank-detail{line-height:1.5;padding-top:4px}
+@media(max-width:1100px){.ds-analytics-grid{grid-template-columns:1fr}}
+@media(max-width:600px){.ds-donut-layout{grid-template-columns:1fr}.ds-donut{max-width:160px;justify-self:center}.ds-plot-svg{min-height:0}.ds-suggestions li{align-items:flex-start}.ds-chart-tabs button{font-size:11px;padding:7px}.ds-chart-scrubber{flex-wrap:wrap}}
+@media print{.ds-suggestions{display:none}}

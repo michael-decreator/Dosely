@@ -2,6 +2,8 @@
 const mail=require("./emailTransport"),ops=require("./operations");
 const {CatalogueError}=require("./catalogue");
 const fail=(s,m)=>{throw new CatalogueError(s,m)};
+const RETENTION_DAYS=7;
+const TERMINAL_STATES=["accepted","failed","review","cancelled"];
 const DAY=86400000,iso=n=>new Date(n).toISOString(),nowTime=()=>Date.now();
 const fmt=s=>s.slice(0,10)+" "+s.slice(11,16)+" GMT";
 const money=(n,c)=>c+" "+(n/100).toLocaleString("en-GH",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -18,7 +20,7 @@ function getSettings(db,a){
  const w=a.workspace.id,m=a.membershipId;if(a.user.role!=="owner")fail(403,"Only owners can manage report emails.");
  const o=owner(db,w,m);if(!o)fail(403,"Owner membership is not active.");
  const s=db.prepare("SELECT * FROM email_report_settings WHERE workspace_id=? AND membership_id=?").get(w,m);
- return {settings:s||{active:0,daily_enabled:1,weekly_enabled:1,daily_time:"23:30",weekly_time:"23:30",weekly_day:0,daily_next:null,weekly_next:null,version:0,email:o.email},ownerEmail:o.email,emailChanged:!!s&&s.email.toLowerCase()!==o.email.toLowerCase(),configured:mail.config().ready,history:db.prepare("SELECT id,kind,period_start,period_end,scheduled_for,status,attempts,provider_id,error,updated_at FROM email_report_jobs WHERE workspace_id=? AND membership_id=? ORDER BY created_at DESC,rowid DESC LIMIT 50").all(w,m)};
+ return {settings:s||{active:0,daily_enabled:1,weekly_enabled:1,daily_time:"23:30",weekly_time:"23:30",weekly_day:0,daily_next:null,weekly_next:null,version:0,email:o.email},ownerEmail:o.email,emailChanged:!!s&&s.email.toLowerCase()!==o.email.toLowerCase(),configured:mail.config().ready,latestDelivery:db.prepare("SELECT kind,status,error,updated_at FROM email_report_jobs WHERE workspace_id=? AND membership_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1").get(w,m)||null};
 }
 function save(db,a,input,verifiedEmail,now=nowTime()){
  const s=getSettings(db,a),old=s.settings,w=a.workspace.id,m=a.membershipId;
@@ -38,9 +40,9 @@ function save(db,a,input,verifiedEmail,now=nowTime()){
   db.prepare("INSERT INTO email_report_settings VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,membership_id) DO UPDATE SET email=excluded.email,active=excluded.active,daily_enabled=excluded.daily_enabled,weekly_enabled=excluded.weekly_enabled,daily_time=excluded.daily_time,weekly_time=excluded.weekly_time,weekly_day=excluded.weekly_day,daily_next=excluded.daily_next,weekly_next=excluded.weekly_next,version=excluded.version,updated_at=excluded.updated_at").run(w,m,verifiedEmail,+input.active,+input.daily_enabled,+input.weekly_enabled,input.daily_time,input.weekly_time,input.weekly_day,d,k,old.version+1,iso(now));
   // Never retry an old in-flight request after disabling or changing recipients/schedules.
   for(const kind of ["daily","weekly"]){
-   if(!input.active||(kind==="daily"?!dSame:!wSame))db.prepare("UPDATE email_report_jobs SET status=CASE WHEN attempts>0 THEN 'review' ELSE 'cancelled' END,error='Schedule changed; not retried',updated_at=? WHERE workspace_id=? AND membership_id=? AND kind=? AND status IN ('pending','sending')").run(iso(now),w,m,kind);
+   if(!input.active||(kind==="daily"?!dSame:!wSame))db.prepare("UPDATE email_report_jobs SET status=CASE WHEN attempts>0 THEN 'review' ELSE 'cancelled' END,payload_json=NULL,error='Schedule changed; not retried',updated_at=? WHERE workspace_id=? AND membership_id=? AND kind=? AND status IN ('pending','sending')").run(iso(now),w,m,kind);
   }
-  if(changedEmail)db.prepare("UPDATE email_report_jobs SET status=CASE WHEN attempts>0 THEN 'review' ELSE 'cancelled' END,error='Recipient changed; not retried',updated_at=? WHERE workspace_id=? AND membership_id=? AND status IN ('pending','sending')").run(iso(now),w,m);
+  if(changedEmail)db.prepare("UPDATE email_report_jobs SET status=CASE WHEN attempts>0 THEN 'review' ELSE 'cancelled' END,payload_json=NULL,error='Recipient changed; not retried',updated_at=? WHERE workspace_id=? AND membership_id=? AND status IN ('pending','sending')").run(iso(now),w,m);
   db.exec("COMMIT");
  }catch(e){db.exec("ROLLBACK");throw e;}
  return getSettings(db,a);
@@ -83,7 +85,7 @@ function report(db,j,o,cfg){
  if(test)return mail.payload(o.workspace_name,j.email,"Email setup test",[["Connected",["Your Dosely report email service can submit messages to its configured provider.","Automatic reports start only when you enable and save your schedule."]]],cfg);
  const totals=db.prepare(`WITH events AS (
  SELECT currency,1 sales,0 refunds,total_minor gross,0 refunded,COALESCE(cost_minor,0) cost,(cost_minor IS NULL) unknown FROM business_sales WHERE workspace_id=? AND created_at>=? AND created_at<?
- UNION ALL SELECT s.currency,0,1,0,s.total_minor,0,0 FROM business_refunds r JOIN business_sales s ON s.workspace_id=r.workspace_id AND s.id=r.sale_id WHERE r.workspace_id=? AND r.created_at>=? AND r.created_at<?
+ UNION ALL SELECT s.currency,0,1,0,s.total_minor,CASE WHEN r.stock_returned=1 THEN -COALESCE(s.cost_minor,0) ELSE 0 END,CASE WHEN r.stock_returned=1 AND s.cost_minor IS NULL THEN 1 ELSE 0 END FROM business_refunds r JOIN business_sales s ON s.workspace_id=r.workspace_id AND s.id=r.sale_id WHERE r.workspace_id=? AND r.created_at>=? AND r.created_at<?
  ) SELECT currency,SUM(sales) sales,SUM(refunds) refunds,SUM(gross) gross,SUM(refunded) refunded,SUM(cost) cost,SUM(unknown) unknown FROM events GROUP BY currency`).all(...args,...args);
  const currency=db.prepare("SELECT currency FROM workspace_settings WHERE workspace_id=?").get(w)?.currency||"GHS";
  if(!totals.some(t=>t.currency===currency))totals.push({currency,sales:0,refunds:0,gross:0,refunded:0,cost:0,unknown:0});
@@ -102,8 +104,8 @@ function report(db,j,o,cfg){
  const alerts=ops.alerts(db,a,{days:90});
  const counts=alerts.counts;
  const sections=[["Reporting period",[fmt(j.period_start)+" to "+fmt(j.period_end)+" (end exclusive). Sales and refunds use recorded transaction times; spending uses entry time."]],
- ["Sales summary",totals.flatMap(t=>[t.currency+": "+t.sales+" sales, "+t.refunds+" refunds","Sales revenue: "+money(t.gross,t.currency),"Refunds: "+money(t.refunded,t.currency),"Net sales: "+money(t.gross-t.refunded,t.currency),"Recorded cost of goods sold: "+(t.unknown?"Incomplete ("+t.unknown+" sales missing cost)":money(t.cost,t.currency)),...(t.currency===currency&&!t.unknown?["Estimated net profit: "+money(t.gross-t.refunded-t.cost-expenses.operating,t.currency)]:[])] )],
- ["Spending recorded",["Operating expenses: "+money(expenses.operating,currency),"Supplier payments: "+money(expenses.supplier,currency),"Supplier spending is cash outflow, not a second cost of goods sold. Expenses use current workspace currency. Refunded stock is not returned to sellable inventory."]],
+ ["Sales summary",totals.flatMap(t=>[t.currency+": "+t.sales+" sales, "+t.refunds+" refunds","Sales revenue: "+money(t.gross,t.currency),"Refunds: "+money(t.refunded,t.currency),"Net sales: "+money(t.gross-t.refunded,t.currency),"Recorded cost of goods sold: "+(t.unknown?"Incomplete ("+t.unknown+" sale or return costs missing)":money(t.cost,t.currency)),...(t.currency===currency&&!t.unknown?["Estimated net profit: "+money(t.gross-t.refunded-t.cost-expenses.operating,t.currency)]:[])] )],
+ ["Spending recorded",["Operating expenses: "+money(expenses.operating,currency),"Supplier payments: "+money(expenses.supplier,currency),"Supplier spending is cash outflow, not a second cost of goods sold. Expenses use current workspace currency. Verified stock returns reverse original cost of goods sold on the refund date; refund-only records retain original costs."]],
  ...(weekly?[["Previous 7 days comparison",Array.from(new Set([...totals.map(t=>t.currency),...previous.map(t=>t.currency)])).map(c=>{const cur=totals.find(t=>t.currency===c),n=cur?cur.gross-cur.refunded:0,prev=previous.find(t=>t.currency===c)?.net||0;return c+": prior net "+money(prev,c)+" · current "+money(n,c)+" · change "+money(n-prev,c);})]]:[]),
  ["Cash reconciliation · latest count recorded per business day",cash.length?cash.map(c=>c.business_day+": difference "+money(c.variance,currency)):["No cash counts recorded during this period."]],
  ["Payment methods · net",payments.length?payments.map(p=>p.payment+": "+money(p.net,p.currency)):["No transactions."]],
@@ -113,11 +115,21 @@ function report(db,j,o,cfg){
  ["Accountability",["Automatic summaries cover consecutive cutoff-to-cutoff periods. This email contains aggregate business data only; open Dosely for full transactions and financial records."]]];
  return mail.payload(o.workspace_name,j.email,(weekly?"Weekly sales summary":"Daily sales summary")+" · "+j.period_end.slice(0,10),sections,cfg);
 }
+// Retain short-lived operational records only. Never prune an active (retryable) job.
+function cleanupJobs(db,now=nowTime()){
+ db.exec("BEGIN IMMEDIATE");
+ try{
+  db.prepare("DELETE FROM email_report_jobs WHERE status IN ('accepted','failed','review','cancelled') AND updated_at<?").run(iso(now-RETENTION_DAYS*DAY));
+  db.prepare("UPDATE email_report_jobs SET payload_json=NULL WHERE status IN ('accepted','failed','review','cancelled') AND payload_json IS NOT NULL").run();
+  db.exec("COMMIT");
+ }catch(e){db.exec("ROLLBACK");throw e;}
+}
 async function runOnce(db,{now=nowTime(),cfg=mail.config(),send=mail.send,limit=10,stopped=()=>false}={}){
+ cleanupJobs(db,now);
  enqueueDue(db,now);
  if(!cfg.ready)return;
  const jobs=db.prepare("SELECT * FROM email_report_jobs WHERE status IN ('pending','sending') AND next_attempt_at<=? ORDER BY scheduled_for,created_at LIMIT ?").all(iso(now),limit);
- const update=(j,status,error=null,provider=null,next=iso(now))=>db.prepare("UPDATE email_report_jobs SET status=?,error=?,provider_id=?,next_attempt_at=?,updated_at=? WHERE id=? AND status IN ('pending','sending')").run(status,error,provider,next,iso(now),j.id);
+ const update=(j,status,error=null,provider=null,next=iso(now))=>db.prepare("UPDATE email_report_jobs SET status=?,error=?,provider_id=?,next_attempt_at=?,updated_at=?,payload_json=CASE WHEN ? THEN NULL ELSE payload_json END WHERE id=? AND status IN ('pending','sending')").run(status,error,provider,next,iso(now),+TERMINAL_STATES.includes(status),j.id);
  for(const queued of jobs){
   if(stopped())break;
   // A schedule or owner may have been changed while the previous async send was in flight.

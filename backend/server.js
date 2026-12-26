@@ -4,9 +4,12 @@ const cookieParser = require("cookie-parser");
 const path = require("node:path");
 const {config,guard,serverFor,staticDir}=require("./services/sharedConfig");
 const cfg=config();
-const sharedStatic=(cfg.mode==="shared"||process.env.DOSELY_LOCAL_APP==="1")?staticDir(__dirname):null;
+const tenant=require("./services/tenantStore");
+const saas=tenant.enabled();
+const sharedStatic=(cfg.mode!=="local"||process.env.DOSELY_LOCAL_APP==="1")?staticDir(__dirname):null;
 const { acquireDeviceLock } = require("./services/deviceLock");
-const releaseDeviceLock = acquireDeviceLock(path.join(__dirname, "data"));
+if(saas)tenant.privateDir(tenant.root());
+const releaseDeviceLock = acquireDeviceLock(saas?tenant.root():path.join(__dirname, "data"));
 const db = require("./db");
 if(cfg.mode==="shared"&&db.prepare("SELECT id FROM workspaces WHERE id<>? LIMIT 1").get(process.env.DOSELY_WORKSPACE_ID))throw new Error("The shared database contains a different workspace. Restore the intended business backup first.");
 
@@ -15,7 +18,7 @@ const { employeesRouter, enrollmentRouter } = require("./routes/employees");
 const catalogueRouter = require("./routes/catalogue");
 const procurementRouter = require("./routes/procurement");
 const businessRouter = require("./routes/business");
-const { requireAuth } = require("./services/localAuth");
+const { requireAuth, getSession, COOKIE_NAME } = require("./services/localAuth");
 const { router: backupsRouter, startBackups } = require("./routes/backups");
 const sharedRouter=require("./routes/shared");
 const operationsRouter=require("./routes/operations");
@@ -41,6 +44,7 @@ app.use(express.json({
 }));
 
 app.use(cookieParser());
+if(saas)app.use(tenant.middleware);
 
 
 // ==========================================
@@ -50,12 +54,19 @@ app.use(cookieParser());
 // A restored database always issues a new generation, with no active sessions.
 // Stale browser tabs cannot replay sales, stock changes or supplier payments.
 if(cfg.mode==="shared")db.prepare("INSERT OR IGNORE INTO app_metadata(key,value) VALUES('restore_generation',?)").run(require("node:crypto").randomUUID());
-const storageGeneration = db.prepare("SELECT value FROM app_metadata WHERE key='restore_generation'").get()?.value || "";
+const generation = () => db.prepare("SELECT value FROM app_metadata WHERE key='restore_generation'").get()?.value || "";
+const localGeneration = saas?"":generation();
 app.get("/api/auth/me", requireAuth, (req,res) => {
     res.set("Cache-Control","no-store");
-    res.json({status:"success",user:req.auth.user,workspace:req.auth.workspace,expiresAt:req.auth.expiresAt,storageGeneration,permissions:sharedSecurity.access(db,req.auth),mode:cfg.mode});
+    res.json({status:"success",user:req.auth.user,workspace:req.auth.workspace,expiresAt:req.auth.expiresAt,storageGeneration:saas?generation():localGeneration,...(saas?{sessionBinding:tenant.binding(req.cookies?.[COOKIE_NAME])}:{}),permissions:sharedSecurity.access(db,req.auth),mode:cfg.mode});
 });
 app.use((req,res,next) => {
+    if(saas && /^\/api\/(catalogue|business|procurement|operations|notifications|alerts|employees|backups|shared)(\/|$)/.test(req.path)){
+        const raw=req.cookies?.[COOKIE_NAME];
+        if(getSession(raw) && req.get("X-Dosely-Session-Binding")!==tenant.binding(raw))
+            return res.status(409).json({status:"error",message:"Your signed-in account changed. Reload Dosely before continuing."});
+    }
+    const storageGeneration=saas?(getSession(req.cookies?.[COOKIE_NAME])?generation():""):localGeneration;
     if (storageGeneration && !["GET","HEAD","OPTIONS"].includes(req.method)
         && /^\/api\/(catalogue|business|procurement|operations|notifications)(\/|$)/.test(req.path)
         && req.get("X-Dosely-Storage-Generation") !== storageGeneration) {
@@ -70,6 +81,7 @@ app.use("/api/enrollment", enrollmentRouter);
 app.use((req,res,next)=>{if(/^\/api\/(catalogue|business|procurement|operations)(\/|$)/.test(req.path))return requireAuth(req,res,()=>sharedSecurity.gate(db)(req,res,next));next();});
 app.use("/api/shared",sharedRouter);
 app.use("/api/operations",operationsRouter);
+app.use("/api/alerts",require("./routes/alerts"));
 app.use("/api/notifications",notificationsRouter);
 app.use("/api/catalogue", catalogueRouter);
 app.use("/api/business", businessRouter);
@@ -104,6 +116,7 @@ app.get("/api/health", (req, res) => {
 // ==========================================
 
 app.get("/api/database-health", (req, res) => {
+    if(saas)return res.json({status:"success",message:"Workspace databases are opened after authentication",database:"SQLite (isolated workspace storage)"});
 
     try {
 
@@ -258,18 +271,19 @@ app.use((error, req, res, next) => {
 
 const server = serverFor(app,cfg);
 let stopReports=async()=>{};
+let backupTimer;
 let shuttingDown=false;
 server.listen(PORT, cfg.host, () => {
 
     console.log(
         `Dosely server running on port ${PORT} (${cfg.mode} mode)`
     );
-    startBackups();
-    stopReports=startReports(db);
+    backupTimer=startBackups();
+    stopReports=saas?require("./services/tenantWorkers").startTenantReports():startReports(db);
 });
 function shutdown() {
     if(shuttingDown)return;shuttingDown=true;
-    server.close(async () => { await stopReports(); try { db.close(); } finally { releaseDeviceLock(); process.exit(0); } });
+    server.close(async () => { clearInterval(backupTimer); await stopReports(); try { if(saas)tenant.close();else db.close(); } finally { releaseDeviceLock(); process.exit(0); } });
 }
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);

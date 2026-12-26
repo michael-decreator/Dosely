@@ -1,6 +1,8 @@
 /* All business requests go through Express. The browser never handles
    the session token directly: the HTTP-only cookie is sent automatically. */
 let storageGeneration = "";
+let sessionBinding = "";
+export function sessionHeaders(){return {...(storageGeneration?{"X-Dosely-Storage-Generation":storageGeneration}:{}),...(sessionBinding?{"X-Dosely-Session-Binding":sessionBinding}:{})};}
 export class ApiError extends Error {
   constructor(message, status = 0) {
     super(message);
@@ -24,7 +26,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
       signal: controller.signal,
       headers: {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(storageGeneration ? { "X-Dosely-Storage-Generation": storageGeneration } : {}),
+        ...sessionHeaders(),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -55,6 +57,7 @@ export async function getSession(options) {
       throw new ApiError("The server returned an incomplete session.");
     }
     if (!options?.signal?.aborted) {
+      sessionBinding = typeof data.sessionBinding === "string" ? data.sessionBinding : "";
       storageGeneration = typeof data.storageGeneration === "string" ? data.storageGeneration : "";
       if (storageGeneration) {
         try {

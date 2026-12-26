@@ -1,4 +1,5 @@
 const db = require("../db");
+const tenant = require("./tenantStore");
 
 const {
     randomBytes,
@@ -31,7 +32,8 @@ function saveVerifiedAccount({
     passwordHash
 }) {
 
-    if(process.env.DOSELY_PUBLIC_ORIGIN && (workspace.id !== process.env.DOSELY_WORKSPACE_ID || membership.workspace_id !== workspace.id)) throw new Error("Account is not provisioned for this shared host.");
+    if(tenant.enabled() && (tenant.current()?.id !== workspace.id || membership.workspace_id !== workspace.id)) throw new Error("Workspace identity mismatch.");
+    if(!tenant.enabled() && process.env.DOSELY_PUBLIC_ORIGIN && (workspace.id !== process.env.DOSELY_WORKSPACE_ID || membership.workspace_id !== workspace.id)) throw new Error("Account is not provisioned for this shared host.");
     const now = Date.now();
 
     db.exec("BEGIN IMMEDIATE");
@@ -214,7 +216,7 @@ function createSession(membershipId) {
     );
 
 
-    return token;
+    return tenant.enabled()?tenant.encode(tenant.current().id,token):token;
 }
 
 
@@ -223,6 +225,7 @@ function createSession(membershipId) {
 // ==========================================
 
 function getSession(token) {
+    if(tenant.enabled()) token=tenant.token(token);
 
     if (
         typeof token !== "string" ||
@@ -299,6 +302,7 @@ function getSession(token) {
 // ==========================================
 
 function destroySession(token) {
+    if(tenant.enabled()) token=tenant.token(token);
 
     if (
         typeof token !== "string" ||
@@ -319,6 +323,7 @@ function destroySession(token) {
 // ==========================================
 
 function invalidateLocalAccess(userId) {
+    if(tenant.enabled()&&!tenant.current()) return;
 
     db.prepare(`
         UPDATE memberships

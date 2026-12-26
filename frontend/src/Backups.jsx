@@ -1,18 +1,20 @@
+import { Select, MetricIcon } from "./UI";
 import { useEffect,useState,useCallback } from "react";
-import { api } from "./api";
+import { api, sessionHeaders } from "./api";
 import "./Backups.css";
 
 const kindName={auto:"Automatic",manual:"Manual","before-restore":"Before restore"};
 const dateLabel=value=>value?new Date(value).toLocaleString():"Not yet";
 const sizeLabel=n=>n<1024*1024?(n/1024).toFixed(0)+" KB":(n/1024/1024).toFixed(1)+" MB";
 async function download(path,options={},defaultName){
- const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});
+ const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options,headers:{...options.headers,...sessionHeaders()}});
  if(!response.ok){const data=await response.json().catch(()=>null);throw new Error(data?.message||"Download failed. Check the backend and try again.");}
  const blob=await response.blob(),fromHeader=response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1];
  const name=fromHeader&&/^[A-Za-z0-9_.-]+$/.test(fromHeader)?fromHeader:defaultName;
  const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
-export default function Backups(){
+export default function Backups({mode="local"}={}){
+ const saas=mode.startsWith("saas");
  const [data,setData]=useState(null),[page,setPage]=useState(1),[loading,setLoading]=useState(false),[busy,setBusy]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState(""),[selected,setSelected]=useState(null),[summary,setSummary]=useState(null),[pass,setPass]=useState(""),[confirmation,setConfirmation]=useState(""),[showRestore,setShowRestore]=useState(false),[report,setReport]=useState("sales");
  const refresh=useCallback(async(signal)=>{
   setLoading(true);
@@ -47,9 +49,9 @@ export default function Backups(){
  return <section className="biz-page backup-page">
   <header className="biz-heading"><div><h1>Backup & recovery</h1><p className="muted">Protect your sales, inventory and business records.</p></div><button className="primary-button backup-main" onClick={create} disabled={!!busy||loading||!data||!!data.blocked}>{busy==="create"?"Creating backup…":"+ Create backup"}</button></header>
   {error&&<div className="notice notice-error" role="alert">{error}</div>}{message&&<div className="notice notice-success" role="status">{message}</div>}{data?.blocked&&<div className="notice notice-error">{data.blocked}</div>}{data?.autoError&&!data.blocked&&<div className="notice notice-error">{data.autoError}</div>}
-  <div className="backup-metrics"><section className="panel backup-metric"><span>Latest backup</span><strong>{dateLabel(data?.latest?.createdAt)}</strong><small>{data?.latest?kindName[data.latest.kind]+" · "+sizeLabel(data.latest.bytes):"No backup recorded yet"}</small></section>
-  <section className="panel backup-metric"><span>Automatic backup</span><strong>{data?.blocked?"Unavailable":"Daily"}</strong><small>Last: {dateLabel(data?.lastAutomatic?.createdAt)}. Runs on this device while the backend is running.</small></section>
-  <section className="panel backup-metric"><span>Saved copies</span><strong>{data?.total??"—"}</strong><small>Latest 14 automatic copies kept; manual copies are retained.</small></section></div>
+  <div className="backup-metrics"><section className="panel backup-metric"><MetricIcon label="Latest backup"/><span>Latest backup</span><strong>{dateLabel(data?.latest?.createdAt)}</strong><small>{data?.latest?kindName[data.latest.kind]+" · "+sizeLabel(data.latest.bytes):"No backup recorded yet"}</small></section>
+  <section className="panel backup-metric"><MetricIcon label="Automatic backup"/><span>Automatic backup</span><strong>{data?.blocked?"Unavailable":"Daily"}</strong><small>Last: {dateLabel(data?.lastAutomatic?.createdAt)}. Runs on this device while the backend is running.</small></section>
+  <section className="panel backup-metric"><MetricIcon label="Saved copies"/><span>Saved copies</span><strong>{data?.total??"—"}</strong><small>Latest 14 automatic copies kept; manual copies are retained.</small></section></div>
   <div className="backup-layout">
    <section className="panel biz-panel backup-history">
     <div className="biz-panel-title"><div><h2>Backup history</h2><p className="muted">Select a copy to check or download it.</p></div><button className="secondary-button" disabled={loading||!!busy} onClick={()=>refresh()}>Refresh</button></div>
@@ -69,15 +71,15 @@ export default function Backups(){
    </section>
   </div>
   <div className="backup-layout backup-bottom">
-   <section className="panel biz-panel"><h2>Export business data</h2><p className="muted">Download a spreadsheet-compatible CSV for your records.</p><div className="backup-export"><label className="field"><span>Report</span><select value={report} onChange={e=>setReport(e.target.value)}><option value="sales">Sales</option><option value="stock">Inventory and expiry receipts</option><option value="expenses">Expenses</option><option value="suppliers">Suppliers</option></select></label><button className="secondary-button" disabled={!!busy} onClick={csv}>{busy==="export"?"Exporting…":"Export CSV"}</button></div><small className="muted">CSV reports are not restorable database backups.</small></section>
-   <section className="panel biz-panel"><h2>Restore a backup</h2><p className="muted">Recovery replaces the local database. Dosely must be stopped first.</p><button className="secondary-button" onClick={()=>setShowRestore(v=>!v)} aria-expanded={showRestore}>{showRestore?"Hide restore instructions":"How to restore"}</button></section>
+   <section className="panel biz-panel"><h2>Export business data</h2><p className="muted">Download a spreadsheet-compatible CSV for your records.</p><div className="backup-export"><label className="field"><span>Report</span><Select value={report} onChange={e=>setReport(e.target.value)}><option value="sales">Sales</option><option value="stock">Inventory and expiry receipts</option><option value="expenses">Expenses</option><option value="suppliers">Suppliers</option></Select></label><button className="secondary-button" disabled={!!busy} onClick={csv}>{busy==="export"?"Exporting…":"Export CSV"}</button></div><small className="muted">CSV reports are not restorable database backups.</small></section>
+   <section className="panel biz-panel"><h2>Restore a backup</h2><p className="muted">{saas?"Contact Dosely support to restore your pharmacy database.":"Recovery replaces the local database. Dosely must be stopped first."}</p><button className="secondary-button" onClick={()=>setShowRestore(v=>!v)} aria-expanded={showRestore}>{showRestore?"Hide restore instructions":"How to restore"}</button></section>
   </div>
   {showRestore&&<section className="panel biz-panel backup-restore"><div className="biz-panel-title"><h2>Restore safely</h2><button className="secondary-button" onClick={()=>setShowRestore(false)}>Close</button></div><div className="notice notice-error">Restoring replaces current data. Sales and changes made after the selected backup will not be in the restored database.</div>
-   <ol><li>Keep a new manual backup if the existing database is working.</li><li>Close all Dosely browser tabs and stop frontend and Express with Control+C. Keep the backup file safe.</li><li>Open a terminal in your Dosely backend folder.</li><li>Run the following command, replacing the path with the downloaded backup file.</li></ol>
+   {saas?<p>Contact the host administrator with the encrypted backup and workspace ID. Never send your backup passphrase by email. Only the operator can restore a tenant database while the host is stopped.</p>:<><ol><li>Keep a new manual backup if the existing database is working.</li><li>Close all Dosely browser tabs and stop frontend and Express with Control+C. Keep the backup file safe.</li><li>Open a terminal in your Dosely backend folder.</li><li>Run the following command, replacing the path with the downloaded backup file.</li></ol>
    <code>node scripts/restore-backup.js "$HOME/Downloads/your-backup.doselybackup"</code><small className="muted">Use the full path, or drag the file into the terminal after typing the command. Do not put the passphrase in the command.</small>
    {selected&&summary&&<><p>For the selected local copy, run from the backend folder:</p><code className="backup-command">node scripts/restore-backup.js "backups/{selected.id}"</code></>}
-   <p>Enter the backup passphrase if asked. Check the business name, date and counts, then type RESTORE to confirm. Restart the servers and sign in online.</p>
+   <p>Enter the backup passphrase if asked. Check the business name, date and counts, then type RESTORE to confirm. Restart the servers and sign in online.</p></>}
   </section>}
-  <small className="muted">Backups are local, not cloud sync. Password caches and login sessions are excluded. Business records remain private; store exported copies securely.</small>
+  <small className="muted">{saas?"Backups are stored on the Dosely host, separately for your pharmacy.":"Backups are local, not cloud sync."} Password caches and login sessions are excluded. Business records remain private; store exported copies securely.</small>
  </section>;
 }

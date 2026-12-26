@@ -25,7 +25,7 @@ function invoice(db,auth,id){
  if(!s)fail(404,"Sale not found.");
  const lines=db.prepare("SELECT id,name,sku,quantity,unit_price_minor,cost_minor FROM business_sale_lines WHERE workspace_id=? AND sale_id=? ORDER BY rowid").all(w,id);
  if(isStaff(auth)){delete s.cost_minor;lines.forEach(l=>delete l.cost_minor);}
- const refund=db.prepare("SELECT id,actor_name,actor_employee_id,reason,created_at FROM business_refunds WHERE workspace_id=? AND sale_id=?").get(w,id)||null;
+ const refund=db.prepare("SELECT id,actor_name,actor_employee_id,reason,created_at,stock_returned FROM business_refunds WHERE workspace_id=? AND sale_id=?").get(w,id)||null;
  return {sale:s,refund,lines:lines.map(l=>({...l,picks:db.prepare("SELECT expiry_date,quantity FROM business_sale_picks WHERE line_id=? ORDER BY rowid").all(l.id)}))};
 }
 function checkout(db,auth,body){
@@ -87,12 +87,13 @@ function sales(db,auth,q={}){
  const payment=q.payment||"",status=q.status||"all";
  if(payment&&!["Cash","Mobile money","Card","Other"].includes(payment))fail(400,"Invalid payment filter.");
  if(!["all","completed","refunded"].includes(status))fail(400,"Invalid status filter.");
- const args=[w,from,to,+staff,auth.membershipId,payment,payment,status,status,search,search,search,search,search];
- const where="s.workspace_id=? AND substr(s.created_at,1,10) BETWEEN ? AND ? AND (?=0 OR s.actor_membership_id=?) AND (?='' OR s.payment=?) AND (?='all' OR (?='refunded')=(r.id IS NOT NULL)) AND (instr(lower(s.invoice),lower(?))>0 OR instr(lower(s.customer),lower(?))>0 OR instr(lower(s.actor_name),lower(?))>0 OR instr(lower(s.actor_employee_id),lower(?))>0 OR EXISTS(SELECT 1 FROM business_sale_lines l WHERE l.sale_id=s.id AND (instr(lower(l.name),lower(?))>0)))";
+ const args=[w,from,to,+staff,auth.membershipId,payment,payment,status,status,search,search,search,search,search,search];
+ const where="s.workspace_id=? AND substr(s.created_at,1,10) BETWEEN ? AND ? AND (?=0 OR s.actor_membership_id=?) AND (?='' OR s.payment=?) AND (?='all' OR (?='refunded')=(r.id IS NOT NULL)) AND (instr(lower(s.invoice),lower(?))>0 OR instr(lower(s.customer),lower(?))>0 OR instr(lower(s.actor_name),lower(?))>0 OR instr(lower(s.actor_employee_id),lower(?))>0 OR EXISTS(SELECT 1 FROM business_sale_lines l WHERE l.workspace_id=s.workspace_id AND l.sale_id=s.id AND (instr(lower(l.name),lower(?))>0 OR instr(lower(l.sku),lower(?))>0)))";
  const join=" FROM business_sales s LEFT JOIN business_refunds r ON r.workspace_id=s.workspace_id AND r.sale_id=s.id WHERE ";
  const count=db.prepare("SELECT COUNT(*) AS n"+join+where).get(...args).n;
- const rows=db.prepare("SELECT s.id,s.invoice,s.customer,s.payment,s.currency,s.total_minor,s.created_at,s.actor_name,s.actor_employee_id,r.created_at AS refunded_at"+join+where+" ORDER BY s.created_at DESC,s.id DESC LIMIT ? OFFSET ?").all(...args,limit,(page-1)*limit);
- return {rows,count,page,pages:Math.max(1,Math.ceil(count/limit)),from,to};
+ const rows=db.prepare("SELECT s.id,s.invoice,s.customer,s.payment,s.currency,s.total_minor,s.created_at,s.actor_name,s.actor_employee_id,r.created_at AS refunded_at,r.stock_returned"+join+where+" ORDER BY s.created_at DESC,s.id DESC LIMIT ? OFFSET ?").all(...args,limit,(page-1)*limit);
+ const lines=db.prepare("SELECT name,sku,quantity FROM business_sale_lines WHERE workspace_id=? AND sale_id=? ORDER BY rowid");
+ return {rows:rows.map(r=>({...r,products:lines.all(w,r.id)})),count,page,pages:Math.max(1,Math.ceil(count/limit)),from,to};
 }
 function refundSale(db,auth,id,body){
  const w=context(auth,true),reason=txt(body.reason,"refund reason",500,3);
@@ -100,7 +101,18 @@ function refundSale(db,auth,id,body){
  return tx(db,()=>{
   const original=invoice(db,auth,id);
   if(original.refund)return original; // Retry does not create a second refund.
-  db.prepare("INSERT INTO business_refunds(id,workspace_id,sale_id,actor_membership_id,actor_name,actor_employee_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)").run(randomUUID(),w,id,auth.membershipId,auth.user.fullName,auth.user.employeeId,reason,new Date().toISOString());
+  const returnStock=body.returnToStock===true;
+  if(body.returnToStock!==undefined&&typeof body.returnToStock!=="boolean")fail(400,"Invalid stock return choice.");
+  if(returnStock){
+   if(body.stockConfirmed!==true)fail(400,"Confirm that all items are verified and eligible for resale.");
+   const perms=require("./sharedSecurity").access(db,auth);
+   if(!perms.includes("inventory")||!perms.includes("stock"))fail(403,"Stock return permission required. Ask the owner.");
+   const lines=db.prepare("SELECT id,item_id,quantity FROM business_sale_lines WHERE workspace_id=? AND sale_id=? ORDER BY rowid").all(w,id);
+   if(!lines.length)fail(409,"Original sale items are unavailable. Record a refund only.");
+   const picks=db.prepare("SELECT stock_id,expiry_date,quantity,unit_cost_minor FROM business_sale_picks WHERE line_id=? ORDER BY rowid");
+   for(const line of lines)catalogue.restoreRefundStock(db,auth,line,picks.all(line.id),original.sale.invoice);
+  }
+  db.prepare("INSERT INTO business_refunds(id,workspace_id,sale_id,actor_membership_id,actor_name,actor_employee_id,reason,created_at,stock_returned) VALUES(?,?,?,?,?,?,?,?,?)").run(randomUUID(),w,id,auth.membershipId,auth.user.fullName,auth.user.employeeId,reason,new Date().toISOString(),+returnStock);
   return invoice(db,auth,id);
  });
 }
@@ -169,7 +181,7 @@ function summary(db,auth,q={}){
  const methods=db.prepare("SELECT payment,COUNT(*) AS transactions,SUM(total_minor) AS total FROM business_sales WHERE "+salesWhere+" GROUP BY payment").all(...args);
  const refundsWhere="r.workspace_id=? AND substr(r.created_at,1,10) BETWEEN ? AND ? AND (?=0 OR s.actor_membership_id=?)";
  const refundJoin=" FROM business_refunds r JOIN business_sales s ON s.workspace_id=r.workspace_id AND s.id=r.sale_id WHERE "+refundsWhere;
- const refundTotal=db.prepare("SELECT COALESCE(SUM(s.total_minor),0) AS n,COUNT(*) AS count"+refundJoin).get(...args);
+ const refundTotal=db.prepare("SELECT COALESCE(SUM(s.total_minor),0) AS n,COUNT(*) AS count,COALESCE(SUM(CASE WHEN r.stock_returned=1 THEN COALESCE(s.cost_minor,0) ELSE 0 END),0) AS returned_cost,COALESCE(SUM(CASE WHEN r.stock_returned=1 AND s.cost_minor IS NULL THEN 1 ELSE 0 END),0) AS unknown_returned_cost"+refundJoin).get(...args);
  const refundToday=db.prepare("SELECT COALESCE(SUM(s.total_minor),0) AS n"+refundJoin).get(w,today(),today(),+staff,auth.membershipId).n;
  const refundDaily=db.prepare("SELECT substr(r.created_at,1,10) AS day,SUM(s.total_minor) AS amount"+refundJoin+" GROUP BY day").all(...args);
  const refundMethods=db.prepare("SELECT s.payment,SUM(s.total_minor) AS amount"+refundJoin+" GROUP BY s.payment").all(...args);
@@ -184,7 +196,8 @@ function summary(db,auth,q={}){
   const data=catalogue.list(db,auth),items=data.items.filter(i=>!i.deleted&&!i.product_deleted&&!i.category_deleted&&!i.archived&&!i.category_archived);
   const low=items.filter(i=>i.available!==null&&i.sellable<=i.low_stock_threshold).map(i=>({id:i.id,name:i.product_name+(i.variant?" · "+i.variant:""),sku:i.sku,quantity:i.sellable,threshold:i.low_stock_threshold}));
   const expiry=items.filter(i=>i.expired||i.unverified||i.batches?.some(b=>b.quantity>0&&b.status==="expiring")).map(i=>({name:i.product_name+(i.variant?" · "+i.variant:""),expired:i.expired,unverified:i.unverified,next_expiry:i.next_expiry}));
-  Object.assign(result,{expenses:spend+supplierSpend,operating_expenses:spend,supplier_spending:supplierSpend,cost:gross.unknown_cost?null:gross.known_cost,unknown_cost:gross.unknown_cost,gross_profit:gross.unknown_cost?null:result.revenue-gross.known_cost,net_profit:gross.unknown_cost?null:result.revenue-gross.known_cost-spend,expenseDaily:expDaily,low,expiry,inventory:{items:items.length,quantity:items.reduce((n,i)=>n+i.sellable,0),sellable_value:items.reduce((n,i)=>n+i.sellable*i.price_minor,0)}});
+  const unknown=gross.unknown_cost+refundTotal.unknown_returned_cost,cost=gross.known_cost-refundTotal.returned_cost;
+  Object.assign(result,{expenses:spend+supplierSpend,operating_expenses:spend,supplier_spending:supplierSpend,cost:unknown?null:cost,unknown_cost:unknown,gross_profit:unknown?null:result.revenue-cost,net_profit:unknown?null:result.revenue-cost-spend,expenseDaily:expDaily,low,expiry,inventory:{items:items.length,quantity:items.reduce((n,i)=>n+i.sellable,0),sellable_value:items.reduce((n,i)=>n+i.sellable*i.price_minor,0)}});
  }
  return result;
 }

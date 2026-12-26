@@ -17,7 +17,7 @@ function ownerWorkspace(db,auth){if(auth?.user?.role!=="owner")FAIL(403,"Only an
 function schemaManifest(db){
  return db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all();
 }
-function canonicalSchema(migrationsDir,maxVersion=15){
+function canonicalSchema(migrationsDir,maxVersion=16){
  const db=new DatabaseSync(":memory:");
  try{
   db.exec(`PRAGMA foreign_keys=ON;

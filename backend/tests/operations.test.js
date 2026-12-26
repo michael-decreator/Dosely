@@ -16,7 +16,7 @@ function dbFor(t,legacy=false,file=":memory:",single=false){
         applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     INSERT INTO app_metadata(key,value) VALUES('schema_version','1');`);
- for(const n of (legacy===13?expected.legacy.legacy:legacy?expected.legacy.legacy.legacy:expected).files){db.exec(fs.readFileSync(path.join(migrations,n),"utf8"));db.prepare("INSERT INTO schema_migrations(name) VALUES(?)").run(n);}
+ for(const n of (legacy===13?b.canonicalSchema(migrations,13):legacy?b.canonicalSchema(migrations,12):expected).files){db.exec(fs.readFileSync(path.join(migrations,n),"utf8"));db.prepare("INSERT INTO schema_migrations(name) VALUES(?)").run(n);}
  const actors={};
  for(const w of ["a","b"]){
   db.prepare("INSERT INTO workspaces(id,name) VALUES(?,?)").run(w,"Test "+w);
@@ -132,14 +132,14 @@ test("Phase 14 backup upgrades on restore; customer records survive new backup",
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),"dosely15-test-"));t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
  const {db,actors:a}=dbFor(t,false,path.join(folder,"source.sqlite"),true);register(db,a.aowner);
  const old=dbFor(t,13,path.join(folder,"old.sqlite")).db;
- const oldDir=path.join(folder,"old-backups"),oldSnap=b.createSnapshot(old,oldDir,expected.legacy.legacy);
+ const oldDir=path.join(folder,"old-backups"),oldSnap=b.createSnapshot(old,oldDir,b.canonicalSchema(migrations,13));
  const oldPath=path.join(oldDir,oldSnap.id);
  assert.equal(b.inspectSnapshot(oldPath,expected).schemaVersion,"13");
  const oldPlan=prepareRestore({source:oldPath,dataDir:path.join(folder,"old-restored"),backupDir:oldDir,expected});oldPlan.apply();oldPlan.close();
  const oldRestored=new DatabaseSync(path.join(folder,"old-restored","dosely.sqlite"));
  try{b.verifySchema(oldRestored,expected);assert.equal(oldRestored.prepare("SELECT COUNT(*) n FROM business_customers").get().n,0);}finally{oldRestored.close();}
  const backupDir=path.join(folder,"backups"),snap=b.createSnapshot(db,backupDir,expected);
- assert.equal(b.inspectSnapshot(path.join(backupDir,snap.id),expected).schemaVersion,"15");
+ assert.equal(b.inspectSnapshot(path.join(backupDir,snap.id),expected).schemaVersion,"16");
  const restoredDir=path.join(folder,"restored"),plan=prepareRestore({source:path.join(backupDir,snap.id),dataDir:restoredDir,backupDir,expected});
  plan.apply();plan.close();const restored=new DatabaseSync(path.join(restoredDir,"dosely.sqlite"));try{assert.equal(restored.prepare("SELECT COUNT(*) n FROM business_customers").get().n,1);b.verifySchema(restored,expected);}finally{restored.close();}
 });

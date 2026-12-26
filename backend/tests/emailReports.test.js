@@ -46,18 +46,18 @@ test("catch up daily and weekly without duplicate jobs or missing periods",async
  const daily=rows(db).filter(x=>x.kind==="daily");assert.equal(daily[1].period_start,daily[0].period_end);
  let sent=0;await r.runOnce(db,{now:finish,cfg,send:async()=>{sent++;return "provider-"+sent;}});
  assert.equal(sent,4);await r.runOnce(db,{now:finish,cfg,send:async()=>{throw Error("duplicate");}});
- assert(rows(db).every(x=>x.status==="accepted"));
+ assert(rows(db).every(x=>x.status==="accepted"&&x.payload_json===null));
 });
 test("retry preserves exact payload and id, stops after uncertain 23-hour window",async t=>{
  const {db,a}=fixture(t),start=at("2026-12-25T23:00:00Z"),now=at("2026-12-25T23:31:00Z");
  r.save(db,a,{...options,weekly_enabled:false},ownerEmail,start);
  const calls=[];const send=async(p,id)=>{calls.push({p,id});throw new mail.MailError("Network or provider timeout",true);};
  await r.runOnce(db,{now,cfg,send});
- assert.equal(rows(db)[0].status,"pending");
+ assert.equal(rows(db)[0].status,"pending");assert(rows(db)[0].payload_json);
  db.prepare("UPDATE workspaces SET name='Renamed' WHERE id='w'").run();
  await r.runOnce(db,{now:now+120000,cfg,send});assert.deepEqual(calls[1],calls[0]);
  await r.runOnce(db,{now:now+23*3600000,cfg,send});
- assert.equal(calls.length,2);assert.equal(rows(db)[0].status,"review");
+ assert.equal(calls.length,2);assert.equal(rows(db)[0].status,"review");assert.equal(rows(db)[0].payload_json,null);
 });
 test("pausing cancels queued schedules; changed owner address blocks old jobs",async t=>{
  const {db,a}=fixture(t),start=at("2026-12-25T23:00:00Z"),now=at("2026-12-25T23:31:00Z");
@@ -77,7 +77,7 @@ test("reports isolate workspace, correct cutoff and refunds, no customer or secr
  insert.run("s3","other","r3","h","invoice-3","other-owner","Other","EMP003","","Card","GHS",999999,0,999999,0,start);
  db.prepare("INSERT INTO business_customers(id,workspace_id,code,name,phone,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run("c","w","CU-TEST","SECRET CUSTOMER","0123456789",start,start);
  db.prepare("INSERT INTO customer_sale_links VALUES(?,?,?,?)").run("w","s","c",start);
- db.prepare("INSERT INTO business_refunds VALUES(?,?,?,?,?,?,?,?)").run("refund","w","s","owner","Owner","EMP001","Refund",start);
+ db.prepare("INSERT INTO business_refunds(id,workspace_id,sale_id,actor_membership_id,actor_name,actor_employee_id,reason,created_at) VALUES(?,?,?,?,?,?,?,?)").run("refund","w","s","owner","Owner","EMP001","Refund",start);
  db.prepare("INSERT INTO business_expenses VALUES(?,?,?,?,?,?,?,?,?,?)").run("e","w","owner","Owner","EMP001","Other","PRIVATE NOTES",1000,"2026-12-26",start);
  r.save(db,a,{...options,weekly_enabled:false},ownerEmail,at("2026-12-25T23:31:00Z"));r.enqueueDue(db,at(end));
  const p=r.report(db,rows(db)[0],{workspace_name:"Test & <Pharmacy>",user_id:"owner",full_name:"Owner",employee_id:"EMP001"},cfg);
@@ -92,12 +92,12 @@ test("transport uses idempotency, rejects errors safely, not configured by defau
 test("restore of Phase 15 database upgrades schema, new settings begin paused",t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dosely16-")),dataDir=path.join(dir,"data"),backupDir=path.join(dir,"backup");
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));fs.mkdirSync(dataDir);
- const {db}=fixture(t,path.join(dataDir,"dosely.sqlite"),schema.legacy,true);
+ const {db}=fixture(t,path.join(dataDir,"dosely.sqlite"),b.canonicalSchema(migrations,14),true);
  // One-workspace snapshots; remove the second test workspace and its membership.
 
- const snap=b.createSnapshot(db,backupDir,schema.legacy),source=path.join(backupDir,snap.id);db.close();
+ const snap=b.createSnapshot(db,backupDir,b.canonicalSchema(migrations,14)),source=path.join(backupDir,snap.id);db.close();
  const restore=prepareRestore({source,dataDir,backupDir,expected:schema});try{restore.apply();}finally{restore.close();}
- const restored=new DatabaseSync(path.join(dataDir,"dosely.sqlite"));try{assert.equal(restored.prepare("SELECT value FROM app_metadata WHERE key='schema_version'").get().value,"15");assert.equal(restored.prepare("SELECT COUNT(*) n FROM email_report_settings").get().n,0);}finally{restored.close();}
+ const restored=new DatabaseSync(path.join(dataDir,"dosely.sqlite"));try{assert.equal(restored.prepare("SELECT value FROM app_metadata WHERE key='schema_version'").get().value,"16");assert.equal(restored.prepare("SELECT COUNT(*) n FROM email_report_settings").get().n,0);}finally{restored.close();}
 });
 test("restoring active current backup pauses scheduling and never replays pending emails",t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dosely16-")),dataDir=path.join(dir,"data"),backupDir=path.join(dir,"backup");
@@ -116,4 +116,42 @@ test("changing a schedule while another email submits does not send cancelled qu
  let submitted=0;
  await r.runOnce(db,{now,cfg,send:async()=>{submitted++;r.save(db,a,{...options,version:1,daily_time:"22:30",weekly_enabled:false},ownerEmail,now);return "provider-id";}});
  assert.equal(submitted,1);assert.equal(rows(db).filter(j=>j.status==="cancelled").length,2);assert.equal(rows(db).filter(j=>j.status==="review").length,1);
+});
+
+test("emailed summary reverses original cost for a verified stock return",t=>{
+ const {db,a}=fixture(t),start="2026-12-25T23:30:00.000Z",end="2026-12-26T23:30:00.000Z";
+ db.prepare("INSERT INTO business_sales(id,workspace_id,request_id,request_hash,invoice,actor_membership_id,actor_name,actor_employee_id,customer,payment,currency,subtotal_minor,discount_minor,total_minor,cost_minor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run("s","w","r","h","invoice-1","staff","Seller","EMP002","","Card","GHS",5000,0,5000,2000,start);
+ db.prepare("INSERT INTO business_refunds(id,workspace_id,sale_id,actor_membership_id,actor_name,actor_employee_id,reason,created_at,stock_returned) VALUES(?,?,?,?,?,?,?,?,1)").run("refund","w","s","owner","Owner","EMP001","Verified return",start);
+ r.save(db,a,{...options,weekly_enabled:false},ownerEmail,at("2026-12-25T23:31:00Z"));r.enqueueDue(db,at(end));
+ const p=r.report(db,rows(db)[0],{workspace_name:"Test Pharmacy",user_id:"owner",full_name:"Owner",employee_id:"EMP001"},cfg);
+ assert.match(p.text,/Recorded cost of goods sold: GHS 0.00/);
+ assert.match(p.text,/Estimated net profit: GHS 0.00/);
+});
+
+test("email history is replaced by one private status; old terminal jobs purge even when transport is offline",async t=>{
+ const {db,a,other}=fixture(t),base=at("2026-12-15T23:00:00Z"),now=base+10*86400000;
+ r.save(db,a,{...options,weekly_enabled:false},ownerEmail,base);
+ r.enqueueDue(db,base+31*60000);
+ r.save(db,other,{...options,weekly_enabled:false},"other@example.test",base);
+ r.enqueueDue(db,base+31*60000);
+ await r.runOnce(db,{now:base+31*60000,cfg,send:async()=>"provider"});
+ db.prepare("UPDATE email_report_jobs SET payload_json='old report body' WHERE workspace_id='w'").run();
+ r.enqueueDue(db,now);
+ const oldAccepted=rows(db).filter(j=>j.status==="accepted");
+ assert.equal(oldAccepted.length,2);
+ const recent=rows(db).find(j=>j.status==="pending"&&j.workspace_id==="w");
+ db.prepare("UPDATE email_report_jobs SET status='failed',payload_json='sensitive report body' WHERE id=?").run(recent.id);
+ const retry=rows(db).find(j=>j.status==="pending"&&j.workspace_id==="w");
+ db.prepare("UPDATE email_report_jobs SET payload_json='retry body' WHERE id=?").run(retry.id);
+ await r.runOnce(db,{now,cfg:{ready:false}});
+ assert.equal(rows(db).filter(j=>j.status==="accepted").length,0);
+ assert.equal(db.prepare("SELECT payload_json FROM email_report_jobs WHERE id=?").get(recent.id).payload_json,null);
+ assert.equal(db.prepare("SELECT payload_json FROM email_report_jobs WHERE id=?").get(retry.id).payload_json,"retry body");
+ const result=r.getSettings(db,a),second=r.getSettings(db,other);
+ assert(!Object.hasOwn(result,"history"));
+ assert(!Array.isArray(result.latestDelivery));
+ assert.equal(second.latestDelivery.status,"pending");
+ assert(!Object.hasOwn(result.latestDelivery,"payload_json"));
+ assert(!Object.hasOwn(result.latestDelivery,"provider_id"));
+ const n=rows(db).length;r.enqueueDue(db,now);assert.equal(rows(db).length,n);
 });
